@@ -1,23 +1,6 @@
 package com.taigashinohara.mochimori
 
-/**
- * Pure, explainable judgement for the home screen's faces.
- *
- * Honesty rule (DESIGN v0.3): wording must match what actually happens.
- * "作動中" is only returned when [Input.profileApplied] is true, i.e. the
- * periodic checker has really lowered brightness / shortened screen timeout.
- *
- * Rules (first match wins):
- *  0. Level unknown -> UNKNOWN (never guess a face)
- *  1. Charging -> CHARGING (profiles do not apply while charging)
- *  2. Temperature >= 40.0C -> NOT_SAVING (heat; the app cannot fix this)
- *  3. Level <= 15% -> EMERGENCY (show the big battery-saver button)
- *  4. Brightness >= 230/255 -> NOT_SAVING (fixable by lowering brightness)
- *  5. Level <= threshold and auto-saving OFF -> NOT_SAVING
- *  6. Level <= threshold and auto-saving ON:
- *       applied -> SAVING ("作動中"), not yet applied -> NOT_SAVING (apply now)
- *  Otherwise -> SAVING.
- */
+/** User-facing battery state, shared by the home screen and widget. */
 object BatteryJudge {
     const val HOT_TEMP_C = 40.0f
     const val BRIGHTNESS_NEAR_MAX = 230
@@ -25,7 +8,7 @@ object BatteryJudge {
     const val CHARGE_GOOD_PERCENT = 80
 
     enum class State { SAVING, NOT_SAVING, EMERGENCY, CHARGING, UNKNOWN }
-    enum class FixKind { NONE, BRIGHTNESS, HEAT, AUTO_OFF, APPLY_NOW, NEED_PERMISSION, EMERGENCY_SAVER, CHARGING_FULL }
+    enum class FixKind { NONE, BRIGHTNESS, HEAT, AUTO_OFF, APPLY_NOW, NEED_PERMISSION, RESTORE, EMERGENCY_SAVER, CHARGING_FULL }
 
     data class Input(
         val levelPercent: Int,
@@ -34,20 +17,31 @@ object BatteryJudge {
         val autoSavingEnabled: Boolean,
         val saverThresholdPercent: Int = 30,
         val charging: Boolean = false,
-        /** True only when the auto profile has really been applied. */
-        val profileApplied: Boolean = false,
         /** True when WRITE_SETTINGS has been granted. */
         val canWriteSettings: Boolean = true,
         /** False when the battery level could not be read. */
         val levelKnown: Boolean = true,
+        val profileStatus: ProfileManager.Status = ProfileManager.Status.INACTIVE,
     )
 
     data class Result(
         val state: State,
         val reason: String,
         val fixKind: FixKind,
+        val profileActive: Boolean = false,
     ) {
         val saving: Boolean get() = state == State.SAVING || state == State.CHARGING
+        val title: String get() = when (state) {
+            State.SAVING -> if (profileActive) "自動節電中" else "見守り中"
+            State.CHARGING -> "充電中"
+            State.EMERGENCY -> "残量わずか"
+            State.UNKNOWN -> "確認中"
+            State.NOT_SAVING -> when (fixKind) {
+                FixKind.RESTORE -> "復元待ち"
+                FixKind.HEAT -> "発熱"
+                else -> "見直し"
+            }
+        }
     }
 
     fun judge(input: Input): Result {
@@ -62,7 +56,7 @@ object BatteryJudge {
                     State.CHARGING,
                     // v0.3.24 (noise audit): the level is not repeated
                     // here — the home standing line already shows it.
-                    "充電中です。抜くと長持ちします",
+                    "ここで抜くと電池の劣化を抑えられます",
                     FixKind.CHARGING_FULL,
                 )
             } else {
@@ -70,20 +64,24 @@ object BatteryJudge {
                     State.CHARGING,
                     // v0.3.24: same de-duplication; the difference this
                     // line adds is the 80% guidance instead.
-                    "充電中です。80%で抜くと長持ちします",
+                    "80%を充電の目安にできます",
                     FixKind.NONE,
                 )
             }
+            input.levelPercent <= EMERGENCY_PERCENT -> Result(
+                State.EMERGENCY,
+                "",
+                FixKind.EMERGENCY_SAVER,
+            )
+            input.profileStatus == ProfileManager.Status.RESTORE_PENDING -> Result(
+                State.NOT_SAVING,
+                "元の画面設定への復元が必要です",
+                FixKind.RESTORE,
+            )
             input.tempC >= HOT_TEMP_C -> Result(
                 State.NOT_SAVING,
                 "電池が熱い（${formatTemp(input.tempC)}℃）",
                 FixKind.HEAT,
-            )
-            input.levelPercent <= EMERGENCY_PERCENT -> Result(
-                State.EMERGENCY,
-                // v0.3.24: the level is not repeated (standing line).
-                "残量がわずかです",
-                FixKind.EMERGENCY_SAVER,
             )
             input.brightness >= BRIGHTNESS_NEAR_MAX -> Result(
                 State.NOT_SAVING,
@@ -98,10 +96,11 @@ object BatteryJudge {
                 )
             input.levelPercent <= input.saverThresholdPercent && input.autoSavingEnabled ->
                 when {
-                    input.profileApplied -> Result(
-                        State.SAVING,
-                        "節電プロファイル作動中・明るさ自動",
-                        FixKind.NONE,
+                    input.profileStatus == ProfileManager.Status.ACTIVE -> Result(
+                        State.SAVING, "自動節電の設定を適用済み", FixKind.NONE, profileActive = true,
+                    )
+                    input.profileStatus == ProfileManager.Status.USER_CHANGED -> Result(
+                        State.SAVING, "手動で変更した画面設定を使用中", FixKind.NONE,
                     )
                     !input.canWriteSettings -> Result(
                         State.NOT_SAVING,
@@ -114,7 +113,7 @@ object BatteryJudge {
                         FixKind.APPLY_NOW,
                     )
                 }
-            else -> Result(State.SAVING, "無駄なし・静かに見守り中", FixKind.NONE)
+            else -> Result(State.SAVING, "", FixKind.NONE)
         }
     }
 

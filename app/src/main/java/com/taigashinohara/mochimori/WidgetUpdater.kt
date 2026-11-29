@@ -5,7 +5,10 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
+import java.text.DateFormat
+import java.util.Date
 import androidx.core.content.ContextCompat
 
 /**
@@ -34,7 +37,7 @@ object WidgetUpdater {
     }
 
     fun updateOne(context: Context, mgr: AppWidgetManager, appWidgetId: Int) {
-        val prefs = context.getSharedPreferences("rules", Context.MODE_PRIVATE)
+        val prefs = UserRules.read(context)
         val snap = BatterySnapshot.read(context)
         val result = BatteryJudge.judge(
             BatteryJudge.Input(
@@ -42,9 +45,9 @@ object WidgetUpdater {
                 tempC = if (snap.tempKnown) snap.tempC else 0f,
                 brightness = snap.brightness,
                 autoSavingEnabled = prefs.getBoolean("auto_saving", true),
-                saverThresholdPercent = 30,
+                saverThresholdPercent = ProfileManager.THRESHOLD_PERCENT,
                 charging = snap.charging,
-                profileApplied = ProfileManager.isApplied(context),
+                profileStatus = ProfileManager.status(context),
                 canWriteSettings = snap.canWriteSettings,
                 levelKnown = snap.levelKnown,
             ),
@@ -62,13 +65,16 @@ object WidgetUpdater {
             ),
         )
         val scene = HeatScene.of(normalEntries, charging = snap.charging)
-        val (labelText, labelColorRes) = when (result.state) {
-            BatteryJudge.State.SAVING -> "節電できてる" to R.color.mochi_state_cool
-            BatteryJudge.State.CHARGING -> "充電中" to R.color.mochi_state_cool
-            BatteryJudge.State.EMERGENCY -> "残量わずか" to R.color.m3_error
-            BatteryJudge.State.UNKNOWN -> "確認中" to R.color.m3_onSurfaceVariant
-            BatteryJudge.State.NOT_SAVING -> "節電できてない" to R.color.mochi_warning
+        val labelColorRes = when (result.state) {
+            BatteryJudge.State.SAVING, BatteryJudge.State.CHARGING -> R.color.mochi_state_cool
+            BatteryJudge.State.EMERGENCY -> R.color.m3_error
+            BatteryJudge.State.UNKNOWN -> R.color.m3_onSurfaceVariant
+            BatteryJudge.State.NOT_SAVING -> R.color.mochi_warning
         }
+        val labelText = compactLabel(result, snap.isHot)
+        val spokenStatus = if (snap.isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
+            "発熱・${result.title}"
+        } else result.title
         val views = RemoteViews(context.packageName, R.layout.widget_mochi)
         views.setImageViewBitmap(
             R.id.widget_face,
@@ -80,6 +86,12 @@ object WidgetUpdater {
             R.id.widget_percent,
             if (snap.levelKnown) "${snap.levelPercent}%" else "--%",
         )
+        val updateTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+        val levelText = if (snap.levelKnown) "残量 ${snap.levelPercent}%" else "残量を確認中"
+        views.setContentDescription(R.id.widget_root, "$levelText、$spokenStatus、$updateTime 更新")
+        views.setTextViewText(R.id.widget_updated, "$updateTime 更新")
+        val height = mgr.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        views.setViewVisibility(R.id.widget_updated, if (height >= 150) View.VISIBLE else View.GONE)
         // Tap anywhere on the widget opens the app's home screen.
         val launch = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -90,5 +102,12 @@ object WidgetUpdater {
         )
         views.setOnClickPendingIntent(R.id.widget_root, pi)
         mgr.updateAppWidget(appWidgetId, views)
+    }
+
+    internal fun compactLabel(result: BatteryJudge.Result, hot: Boolean): String = when {
+        hot -> "発熱"
+        result.state == BatteryJudge.State.EMERGENCY -> "低残量"
+        result.profileActive -> "節電中"
+        else -> result.title
     }
 }

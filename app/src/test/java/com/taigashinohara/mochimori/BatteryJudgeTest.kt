@@ -33,18 +33,18 @@ class BatteryJudgeTest {
 
     @Test fun lowLevelWithAutoSavingApplied_isSaving() {
         val r = BatteryJudge.judge(
-            BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = true, profileApplied = true),
+            BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = true, profileStatus = ProfileManager.Status.ACTIVE),
         )
         assertTrue(r.saving)
-        assertTrue(r.reason.contains("作動中"))
+        assertEquals("自動節電中", r.title)
     }
 
     @Test fun lowLevelWithAutoSavingNotApplied_doesNotClaimActive() {
         val r = BatteryJudge.judge(
-            BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = true, profileApplied = false),
+            BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = true),
         )
         assertFalse(r.saving)
-        assertFalse(r.reason.contains("作動中"))
+        assertFalse(r.profileActive)
         assertEquals(BatteryJudge.FixKind.APPLY_NOW, r.fixKind)
     }
 
@@ -52,7 +52,7 @@ class BatteryJudgeTest {
         val r = BatteryJudge.judge(
             BatteryJudge.Input(
                 20, 30f, 100,
-                autoSavingEnabled = true, profileApplied = false, canWriteSettings = false,
+                autoSavingEnabled = true, canWriteSettings = false,
             ),
         )
         assertFalse(r.saving)
@@ -61,11 +61,16 @@ class BatteryJudgeTest {
 
     @Test fun emergency_showsSaverActionNotSaving() {
         val r = BatteryJudge.judge(
-            BatteryJudge.Input(10, 30f, 100, autoSavingEnabled = true, profileApplied = true),
+            BatteryJudge.Input(10, 30f, 100, autoSavingEnabled = true, profileStatus = ProfileManager.Status.ACTIVE),
         )
         assertEquals(BatteryJudge.State.EMERGENCY, r.state)
         assertEquals(BatteryJudge.FixKind.EMERGENCY_SAVER, r.fixKind)
         assertFalse(r.saving)
+    }
+
+    @Test fun hotAndLowStillShowsEmergencyAction() {
+        val r = BatteryJudge.judge(BatteryJudge.Input(10, 45f, 77, autoSavingEnabled = true))
+        assertEquals(BatteryJudge.FixKind.EMERGENCY_SAVER, r.fixKind)
     }
 
     @Test fun charging_isChargingStateWithoutProfileWording() {
@@ -73,7 +78,7 @@ class BatteryJudgeTest {
             BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = true, charging = true),
         )
         assertEquals(BatteryJudge.State.CHARGING, r.state)
-        assertTrue(r.reason.contains("充電中"))
+        assertEquals("充電中", r.title)
         assertFalse(r.reason.contains("プロファイル"))
     }
 
@@ -83,7 +88,7 @@ class BatteryJudgeTest {
         )
         assertEquals(BatteryJudge.State.CHARGING, r.state)
         assertEquals(BatteryJudge.FixKind.CHARGING_FULL, r.fixKind)
-        assertTrue(r.reason.contains("抜くと長持ち"))
+        assertTrue(r.reason.contains("抜くと"))
     }
 
     @Test fun unknownLevel_isUnknownNotGuessed() {

@@ -30,9 +30,13 @@ data class BatterySnapshot(
     /** BatteryManager.computeChargeTimeRemaining() (API 28+); -1 when unavailable. */
     val chargeTimeRemainingMs: Long = -1L,
 ) {
+    val isHot: Boolean get() = tempKnown && tempC >= BatteryJudge.HOT_TEMP_C
+
     companion object {
-        fun read(context: Context): BatterySnapshot {
-            val intent: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        fun read(
+            context: Context,
+            intent: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)),
+        ): BatterySnapshot {
             var level = -1
             var known = false
             var temp = 0f

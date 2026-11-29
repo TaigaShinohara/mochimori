@@ -2,7 +2,10 @@ package com.taigashinohara.mochimori
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -22,13 +25,18 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.children
+import androidx.core.view.doOnLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -298,7 +306,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var content: FrameLayout
     private lateinit var bottomNav: NavigationBarView
     private lateinit var toolbar: MaterialToolbar
-    private val prefs by lazy { getSharedPreferences("rules", MODE_PRIVATE) }
+    private val prefs by lazy { UserRules.read(this) }
+    private val alertState by lazy { getSharedPreferences("rules", MODE_PRIVATE) }
 
     private var snap: BatterySnapshot? = null
     private var currentScreen = 0
@@ -311,6 +320,20 @@ class MainActivity : AppCompatActivity() {
     private var limitChecklistOpen = false
     private var onboardingPage = 0
     private var syncingNav = false
+    private var batteryReceiverRegistered = false
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val latest = BatterySnapshot.read(context, intent)
+            val previous = snap
+            if (latest == previous || !prefs.getBoolean("onboarding_done", false)) return
+            if (previous == null || latest.levelKnown != previous.levelKnown ||
+                latest.levelPercent != previous.levelPercent || latest.charging != previous.charging ||
+                latest.isHot != previous.isHot
+            ) BatteryCheckReceiver.check(this@MainActivity, latest)
+            if (currentScreen == 0) showScreen(0)
+            else snap = latest
+        }
+    }
 
     // M3 text appearances (type scale comes from the theme, not per-screen sizes)
     private val taHeadline = com.google.android.material.R.style.TextAppearance_Material3_HeadlineMedium
@@ -453,8 +476,22 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (prefs.getBoolean("onboarding_done", false)) {
+            BatteryCheckReceiver.check(this)
             showScreen(currentScreen)
         }
+        ContextCompat.registerReceiver(
+            this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        batteryReceiverRegistered = true
+    }
+
+    override fun onPause() {
+        if (batteryReceiverRegistered) {
+            unregisterReceiver(batteryReceiver)
+            batteryReceiverRegistered = false
+        }
+        super.onPause()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -476,9 +513,9 @@ class MainActivity : AppCompatActivity() {
                 tempC = if (s.tempKnown) s.tempC else 0f,
                 brightness = s.brightness,
                 autoSavingEnabled = prefs.getBoolean("auto_saving", true),
-                saverThresholdPercent = 30,
+                saverThresholdPercent = ProfileManager.THRESHOLD_PERCENT,
                 charging = s.charging,
-                profileApplied = ProfileManager.isApplied(this),
+                profileStatus = ProfileManager.status(this),
                 canWriteSettings = s.canWriteSettings,
                 levelKnown = s.levelKnown,
             ),
@@ -491,6 +528,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showScreen(index: Int) {
+        val previousScroll = (content.getChildAt(0) as? ScrollView).takeIf { index == currentScreen }
+        val scrollY = previousScroll?.scrollY ?: 0
+        val focusTag = previousScroll?.findFocus()?.tag
+        val accessibilityTag = if (getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true) {
+            previousScroll?.accessibilityFocusTag()
+        } else null
         currentScreen = index
         // Keep the Navigation Bar selection in sync without re-entering the listener.
         val targetId = when (index) {
@@ -503,13 +546,27 @@ class MainActivity : AppCompatActivity() {
             bottomNav.selectedItemId = targetId
             syncingNav = false
         }
-        setContent(
-            when (index) {
-                1 -> buildRules()
-                2 -> buildTips()
-                else -> buildHome()
-            },
-        )
+        val screen = when (index) {
+            1 -> buildRules()
+            2 -> buildTips()
+            else -> buildHome()
+        }
+        setContent(screen)
+        if (screen is ScrollView && previousScroll != null) {
+            screen.doOnLayout {
+                if (focusTag != null) screen.findViewWithTag<View>(focusTag)?.requestFocus()
+                screen.scrollTo(0, scrollY)
+                if (accessibilityTag != null) {
+                    screen.findViewWithTag<View>(accessibilityTag)
+                        ?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+                }
+            }
+        }
+    }
+
+    private fun View.accessibilityFocusTag(): Any? {
+        tag?.let { if (createAccessibilityNodeInfo().isAccessibilityFocused) return it }
+        return (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.accessibilityFocusTag() }
     }
 
     // ---------- Shared M3 components ----------
@@ -695,7 +752,7 @@ class MainActivity : AppCompatActivity() {
                 col.addView(label("許可しなくても、見るだけなら使えます", taBodySmall, literalColor = colorOnSurfaceVariant))
                 col.addView(progressDots(2))
                 col.addView(primaryButton("許可する") {
-                    finishOnboarding()
+                    finishOnboarding(askNotifications = false)
                     requestWriteSettings()
                 })
                 col.addView(textButton("あとで") { finishOnboarding() })
@@ -732,9 +789,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun finishOnboarding() {
+    private fun finishOnboarding(askNotifications: Boolean = true) {
         prefs.edit().putBoolean("onboarding_done", true).apply()
-        requestNotificationPermission()
+        BatteryCheckReceiver.check(this)
+        if (askNotifications) requestNotificationPermission()
         bottomNav.visibility = View.VISIBLE
         // Auto-saving starts ON, so the ~15-min interval note is due now (R-8).
         if (prefs.getBoolean("auto_saving", true)) showIntervalNoteOnce()
@@ -749,7 +807,7 @@ class MainActivity : AppCompatActivity() {
     private fun showIntervalNoteOnce() {
         if (!prefs.getBoolean("note_interval_shown", false)) {
             prefs.edit().putBoolean("note_interval_shown", true).apply()
-            Toast.makeText(this, "自動チェックは約15分ごとです。少し遅れることがあります", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "バックグラウンドの確認は約15分間隔です。端末の状態で遅れることがあります", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -766,6 +824,20 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
+    private fun openNotificationSettings() {
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        val channelDisabled = manager?.areNotificationsEnabled() == true &&
+            manager.getNotificationChannel(Notifier.CHANNEL_ID)?.importance ==
+            android.app.NotificationManager.IMPORTANCE_NONE
+        val target = if (channelDisabled) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, Notifier.CHANNEL_ID)
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        }
+        startActivity(target.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
     // ---------- Home (R3, R7, R8, R10) ----------
     private fun buildHome(): View {
         val result = judge()
@@ -775,37 +847,9 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(PAGE_PAD_H), dp(10), dp(PAGE_PAD_H), dp(10))
         }
-        // No-scroll home (v0.3.19; mechanism replaced in v0.3.20).
-        // The face slot is the flexible element, but its height is
-        // now decided by a layout WEIGHT, not by measuring the
-        // laid-out children afterwards: v0.3.19's installHomeFit
-        // summed child heights from a pass in which this very
-        // column — EXACTLY as tall as the viewport, with the face
-        // first in line at its 320dp starting height — had already
-        // measured the card and the chip with AT_MOST specs clipped
-        // to the leftover space, so the sum understated the fixed
-        // content and the face stayed at its maximum on the user's
-        // real device (the last row cut, the chip off screen). A
-        // weight cannot mis-measure: LinearLayout measures the
-        // fixed children at their natural heights and hands the
-        // face exactly what remains, so the default state fits by
-        // construction. The slot's weight (20) sits between two
-        // distribution spacers in the layout-plan-A ratio (3:4), so
-        // the leftover becomes mostly face and the rest air around
-        // the content block — the block never hugs the top with a
-        // dead gap under the chip. In an expanded state the face
-        // instead takes the fixed FACE_H_MIN and the lower area
-        // (below) becomes the weighted, internally scrolling
-        // element; the spacers exist only in the default state.
         val limitMode = prefs.getBoolean("limit_mode", false)
-        val anyExpanded = detailsOpen || normalChecklistOpen || (limitMode && limitChecklistOpen)
-        val spacerTop = View(this)
-        val spacerBottom = View(this)
-        // The checklist is assembled before the face (v0.3.27):
-        // the face's heat expression is decided from the normal
-        // tier's verdicts (HeatScene), and the cards below reuse
-        // the same entries, so the picture and the list can never
-        // disagree.
+        val expanded = detailsOpen || normalChecklistOpen || (limitMode && limitChecklistOpen)
+        val urgent = result.state == BatteryJudge.State.EMERGENCY
         val checklistInput = readChecklistInput(s)
         val normalEntries = SavingChecklist.evaluateNormal(checklistInput)
         val faceHeatScene = HeatScene.of(
@@ -813,6 +857,7 @@ class MainActivity : AppCompatActivity() {
             charging = result.state == BatteryJudge.State.CHARGING,
         )
         val face = BatteryFaceView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             saving = result.saving
             charging = result.state == BatteryJudge.State.CHARGING
             unknownState = result.state == BatteryJudge.State.UNKNOWN
@@ -826,79 +871,43 @@ class MainActivity : AppCompatActivity() {
             // objects all follow the checklist scene.
             heatScene = faceHeatScene
         }
-        // The face stands on the flat surface alone (v0.3.21): the
-        // decorative glass plate that sat behind it (layout plan A,
-        // v0.3.11) was pure decoration and is removed, with its
-        // layout-tracking code — the slot mechanism below is
-        // unchanged.
-        if (anyExpanded) {
-            // Expanded state: the face yields its room to the lower
-            // area and sits at the design floor.
-            col.addView(face, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(FACE_H_MIN)))
-        } else {
-            // Default state: the weighted trio (spacers 3:4 around
-            // the face's 20) shares exactly the height the fixed
-            // content leaves — the fit itself, with no measurement.
-            col.addView(spacerTop, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 3f))
-            col.addView(face, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 20f))
-        }
+        val faceParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(FACE_H_MIN), if (expanded || urgent) 0f else 1f,
+        )
+        if (!urgent) col.addView(face, faceParams)
 
-        // The remaining level, as plan E lays it out (v0.3.23):
-        // face → level → state and reason, each on its own quiet
-        // line. The level is the same measured value the numbers
-        // fold carries — plan E promotes it to a standing line under the
-        // face, in the quiet onSurfaceVariant at HeadlineLarge, so
-        // it reads as part of the face's block without shouting
-        // over the state label below it. An unreadable level shows
-        // a dash, never a guessed number.
         val percentLabel = label(
             if (s.levelKnown) "残量 ${s.levelPercent}%" else "残量 —",
             taHeadlineLarge, literalColor = colorOnSurfaceVariant,
         )
-        percentLabel.setPadding(0, 0, 0, 0)
-        col.addView(
-            percentLabel,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                // Pulled 8dp up into the face slot's empty bottom
-                // zone (the body's shadow zone in bodyRectDp;
-                // nothing is drawn there), the move the state label
-                // used until v0.3.22 (layout plan A, v0.3.11).
-                topMargin = dp(-8)
-            },
-        )
-        val (labelText, accent) = when (result.state) {
-            BatteryJudge.State.SAVING -> "節電できてる" to colorCool
-            BatteryJudge.State.CHARGING -> "充電中" to colorCool
-            BatteryJudge.State.EMERGENCY -> "残量わずか" to colorError
-            BatteryJudge.State.UNKNOWN -> "確認中" to colorOnSurfaceVariant
-            BatteryJudge.State.NOT_SAVING -> "節電できてない" to colorWarning
+        percentLabel.tag = "home:percent"
+        col.addView(percentLabel)
+        val accent = when (result.state) {
+            BatteryJudge.State.SAVING, BatteryJudge.State.CHARGING -> colorCool
+            BatteryJudge.State.EMERGENCY -> colorError
+            BatteryJudge.State.UNKNOWN -> colorOnSurfaceVariant
+            BatteryJudge.State.NOT_SAVING -> colorWarning
         }
-        // Label + reason stay tight under the level line so face,
-        // level, state and reason read as one block — the
-        // label→reason gap is 4dp, inside the spacing scale.
-        val stateLabel = label(labelText, taHeadline, literalColor = accent)
-        stateLabel.setPadding(0, dp(4), 0, 0)
-        col.addView(stateLabel)
-        // Reason: BodyLarge on onSurface. onSurfaceVariant at this size was
-        // too dim to read on the dark theme (user screenshot, v0.3.4).
-        // Its bottom padding is dropped (v0.3.19 density): the gap to
-        // whatever follows is carried by that element's own top margin
-        // (the action button's ACTION_GAP, the card's CARD_GAP).
-        val reasonLabel = label(result.reason, taBodyLarge, literalColor = colorOnSurface)
-        reasonLabel.setPadding(0, dp(4), 0, 0)
-        col.addView(reasonLabel)
-        // The rough estimate moved into the folded details (audit R-7): the
-        // home surface is face + label + reason + action only.
+        col.addView(label(result.title, taHeadline, literalColor = accent).apply {
+            tag = "home:status"
+            setPadding(0, dp(4), 0, 0)
+        })
+        if (result.reason.isNotEmpty()) {
+            col.addView(label(result.reason, taBodyLarge, literalColor = colorOnSurface))
+        }
+        if (s.isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
+            col.addView(label("電池が熱い（${"%.1f".format(s.tempC)}℃）", taBodyLarge, literalColor = colorOnSurface))
+        }
 
         // Action area: exactly what the state needs, nothing more.
         when (result.fixKind) {
             BatteryJudge.FixKind.EMERGENCY_SAVER -> {
                 col.addView(
                     filledButton(
-                        "省電力モードをONに",
+                        "省電力設定を開く",
                         com.google.android.material.R.attr.colorError,
                         com.google.android.material.R.attr.colorOnError,
-                    ) { openBatterySaverSettings() },
+                    ) { openBatterySaverSettings() }.apply { tag = "home:saver-settings" },
                 )
             }
             BatteryJudge.FixKind.BRIGHTNESS -> {
@@ -916,6 +925,7 @@ class MainActivity : AppCompatActivity() {
                     filledButton("自動節電をONにする", R.attr.colorMochiWarning, R.attr.colorOnMochiWarning) {
                         prefs.edit().putBoolean("auto_saving", true).apply()
                         Toast.makeText(this, "自動節電をONにしました", Toast.LENGTH_SHORT).show()
+                        BatteryCheckReceiver.check(this)
                         showScreen(0)
                     },
                 )
@@ -926,63 +936,28 @@ class MainActivity : AppCompatActivity() {
             BatteryJudge.FixKind.APPLY_NOW -> {
                 col.addView(
                     filledButton("今すぐ節電する", R.attr.colorMochiWarning, R.attr.colorOnMochiWarning) {
-                        if (ProfileManager.apply(this)) {
-                            Toast.makeText(this, "明るさを下げ、消灯を15秒にしました", Toast.LENGTH_SHORT).show()
-                        }
+                        val applied = ProfileManager.apply(this)
+                        Toast.makeText(
+                            this,
+                            if (applied) "自動節電の設定を確認しました" else "画面設定を適用できませんでした",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        WidgetUpdater.updateAll(this)
                         showScreen(0)
                     },
                 )
             }
-            BatteryJudge.FixKind.CHARGING_FULL -> {
-                // No extra line (v0.3.24 noise audit): the reason
-                // already carries the unplug advice ("抜くと長持ち
-                // します"); a second line here ("抜くのがおすすめ
-                // です") only restated it.
-            }
-            else -> {
-                // SAVING with nothing to do shows no extra line: face + state
-                // label + reason already say it (audit R-4 removed the
-                // duplicated "やることなし").
-            }
+            BatteryJudge.FixKind.RESTORE -> col.addView(restoreAction())
+            else -> Unit
         }
+        if (urgent) col.addView(face, faceParams)
+        if (result.fixKind != BatteryJudge.FixKind.RESTORE &&
+            ProfileManager.status(this) == ProfileManager.Status.RESTORE_PENDING
+        ) col.addView(restoreAction())
 
-        // Saving checklist (v0.3.15, expanded v0.3.16, split into
-        // two tiers in v0.3.17): directly under the state action, so
-        // the emergency button above keeps its priority and the
-        // "look → fix" flow runs face → verdicts → fixes without the
-        // detail fold cutting in — the numbers fold moved below the
-        // checklist in v0.3.18 (audit F-1). The normal card is the
-        // shared card() (the quiet outlined variant since v0.3.23)
-        // and always present; its foot carries the guide row to the
-        // rules screen, where the limit-mode switch now lives alone
-        // (v0.3.18, audit F-3). The limit card exists ONLY while
-        // that mode is ON (the user's instruction: the limit list
-        // appears only in limit mode — no greyed-out placeholder
-        // when it is off). Rows are measured values judged by
-        // SavingChecklist, and every row taps through to the place
-        // that can change it (see onChecklistTap).
-        // Lower area (v0.3.20): the checklist cards, the numbers
-        // chip and the open fold live in their own column inside a
-        // scroller under the face block. While nothing is expanded
-        // the scroller wraps its content — its height is the
-        // content's natural height, the face's weight absorbs every
-        // leftover pixel, and there is nothing to scroll. In an
-        // expanded state the face is fixed at FACE_H_MIN (above)
-        // and this scroller takes the remaining height by weight,
-        // scrolling its content internally only when the expanded
-        // rows or fold lines need more room than is left.
         val lowerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-        }
-        val lowerScroller = ScrollView(this).apply {
-            addView(
-                lowerCol,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
         }
         // v0.3.20: each card is an accordion — the head (donut +
         // percent + title + summary) is all the default state
@@ -1081,7 +1056,10 @@ class MainActivity : AppCompatActivity() {
         lowerCol.addView(textButton(if (detailsOpen) "数値を閉じる" else "数値を見る") {
             detailsOpen = !detailsOpen
             showScreen(0)
-        })
+            if (detailsOpen) (content.getChildAt(0) as? ScrollView)?.let { scroll ->
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }.apply { tag = "home:details" })
         if (detailsOpen) {
             // Two headed groups (v0.3.18, audit F-2): the remaining
             // time and the battery's health in one group, the raw
@@ -1110,23 +1088,20 @@ class MainActivity : AppCompatActivity() {
             lowerCol.addView(foldHeading("いまの数値"))
             lowerCol.addView(label(numbersText, taBodySmall, literalColor = colorOnSurfaceVariant))
         }
-        if (anyExpanded) {
-            col.addView(
-                lowerScroller,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-            )
-        } else {
-            col.addView(
-                lowerScroller,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
-            col.addView(spacerBottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 4f))
+        col.addView(lowerCol, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return ScrollView(this).apply {
+            isFillViewport = true
+            addView(col)
         }
-        return col
     }
+
+    private fun restoreAction(): View = textButton("元の画面設定を復元") {
+        if (Settings.System.canWrite(this)) {
+            ProfileManager.restore(this)
+            WidgetUpdater.updateAll(this)
+            showScreen(currentScreen)
+        } else requestWriteSettings()
+    }.apply { tag = "profile:restore" }
 
     private fun openBatterySaverSettings() {
         try {
@@ -1140,43 +1115,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Lower brightness only; used solely for the brightness reason (R5). */
     private fun fixBrightness() {
-        if (Settings.System.canWrite(this)) {
-            Settings.System.putInt(
-                contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
-                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
-            )
-            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, ProfileManager.SAVER_BRIGHTNESS)
-            Toast.makeText(this, "明るさを30%に下げました", Toast.LENGTH_SHORT).show()
-            showScreen(currentScreen)
-        } else {
-            Toast.makeText(this, "最初に1回だけ、設定変更の許可が必要です", Toast.LENGTH_LONG).show()
+        val settings = ProfileManager.SystemSettings(this)
+        if (!settings.canWrite()) {
             requestWriteSettings()
+            return
         }
+        val key = Settings.System.SCREEN_BRIGHTNESS
+        val modeKey = Settings.System.SCREEN_BRIGHTNESS_MODE
+        val brightness = settings.read(key)
+        val mode = settings.read(modeKey)
+        val manual = Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        val successful = when {
+            brightness == null || mode == null -> false
+            brightness <= ProfileManager.SAVER_BRIGHTNESS -> true
+            !settings.write(modeKey, manual) -> false
+            settings.write(key, ProfileManager.SAVER_BRIGHTNESS) -> true
+            else -> {
+                settings.write(modeKey, mode)
+                false
+            }
+        }
+        settingResult(successful, "明るさを確認しました")
     }
 
-    /**
-     * Shorten the screen-off timeout only (v0.3.25): the checklist
-     * sheet's in-app fix for the timeout row, the counterpart of
-     * fixBrightness. The target is the checklist's own OK threshold
-     * (30s), not the auto profile's 15s — a manual one-item fix
-     * should land exactly on the value the row judges by. Without
-     * the WRITE_SETTINGS permission this follows the same honest
-     * path as fixBrightness: say so, then open the permission flow.
-     */
     private fun fixScreenTimeout() {
-        if (Settings.System.canWrite(this)) {
-            Settings.System.putInt(
-                contentResolver, Settings.System.SCREEN_OFF_TIMEOUT,
-                SavingChecklist.TIMEOUT_OK_MS,
-            )
-            Toast.makeText(this, "消灯までの時間を30秒にしました", Toast.LENGTH_SHORT).show()
-            showScreen(currentScreen)
-        } else {
-            Toast.makeText(this, "最初に1回だけ、設定変更の許可が必要です", Toast.LENGTH_LONG).show()
+        val settings = ProfileManager.SystemSettings(this)
+        if (!settings.canWrite()) {
             requestWriteSettings()
+            return
         }
+        val key = Settings.System.SCREEN_OFF_TIMEOUT
+        val current = settings.read(key)
+        val target = SavingChecklist.TIMEOUT_OK_MS
+        val successful = current != null && (current <= target || settings.write(key, target))
+        settingResult(successful, "消灯までの時間を確認しました")
+    }
+
+    private fun settingResult(successful: Boolean, confirmation: String) {
+        Toast.makeText(
+            this, if (successful) confirmation else "画面設定を変更できませんでした", Toast.LENGTH_SHORT,
+        ).show()
+        WidgetUpdater.updateAll(this)
+        showScreen(currentScreen)
     }
 
     // ---------- Saving checklist (v0.3.15, expanded v0.3.16) ----------
@@ -1313,6 +1294,7 @@ class MainActivity : AppCompatActivity() {
         }
         head.isClickable = true
         head.isFocusable = true
+        head.tag = "home:checklist:$limitStyle"
         head.contentDescription =
             (if (percent != null) "$title、${percent}パーセント、$summary" else "$title、$summary") +
                 "。項目は" + (if (expanded) "開いています" else "閉じています") +
@@ -1420,6 +1402,7 @@ class MainActivity : AppCompatActivity() {
             }
             isClickable = true
             isFocusable = true
+            tag = entry.item
             contentDescription =
                 listOfNotNull(entry.name, entry.valueText, entry.note).joinToString(" ")
             setOnClickListener { onChecklistTap(entry) }
@@ -1659,9 +1642,9 @@ class MainActivity : AppCompatActivity() {
         // now lives in the dot alone, and all text is onSurface /
         // onSurfaceVariant. See docs/M3_REVIEW_v0.3.20.md F-6.
         val stages = listOf(
-            StageUi("通常 31%〜", "何もしない・見守るだけ", colorPrimary),
-            StageUi("節電 30%以下", "定期チェックで 明るさ↓ ・ 消灯15秒（許可がある時）", colorWarning),
-            StageUi("緊急 15%以下", "省電力モードの1タップをホームに大きく出す", colorError),
+            StageUi("通常 31%〜", "自動節電で変えた画面設定を元に戻す", colorPrimary),
+            StageUi("節電 30%以下", "許可があれば明るさ約30%・消灯15秒を上限にします", colorWarning),
+            StageUi("緊急 15%以下", "ホームに省電力設定を開くボタンを表示", colorError),
         )
         val stagesCard = card()
         val stagesBox = cardColumn(stagesCard)
@@ -1712,14 +1695,19 @@ class MainActivity : AppCompatActivity() {
         // audit F-5 — until now the five switches stood in one
         // undifferentiated column).
         col.addView(groupHeading("通知"))
-        col.addView(switchRow("80%充電の通知", "notify_80", true))
-        col.addView(switchRow("発熱の通知", "notify_heat", true))
+        val notificationsEnabled = Notifier.canPost(this)
+        if (!notificationsEnabled) {
+            col.addView(label("端末の通知がオフです", taBodyMedium, literalColor = colorOnSurface, center = false))
+            col.addView(textButton("端末の通知設定を開く") { openNotificationSettings() })
+        }
+        col.addView(switchRow("80%充電の通知", "notify_80", true, notificationsEnabled))
+        col.addView(switchRow("発熱の通知", "notify_heat", true, notificationsEnabled))
         // Level alerts (v0.3.22, user request: notify at a remaining
         // level of the user's choosing). The selection itself is the
         // setting — no master switch; nothing selected, no alerts.
         // Firing and re-arming are LevelAlerts' job, driven by the
         // periodic checker (BatteryCheckReceiver).
-        col.addView(levelAlertSection())
+        col.addView(levelAlertSection(notificationsEnabled))
         // Group: haptics. Haptic feedback for the home face's motion
         // (v0.3.5, user request; default ON). Same switch part and
         // persistence as the others.
@@ -1748,6 +1736,10 @@ class MainActivity : AppCompatActivity() {
         // only in onboarding and on home's NEED_PERMISSION button.
         col.addView(groupHeading("許可"))
         col.addView(permissionRow())
+        if (ProfileManager.status(this) == ProfileManager.Status.RESTORE_PENDING) {
+            col.addView(label("元の画面設定への復元が必要です", taBodyMedium, center = false))
+            col.addView(restoreAction())
+        }
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -1807,7 +1799,7 @@ class MainActivity : AppCompatActivity() {
         val dotColor: Int,
     )
 
-    private fun switchRow(text: String, key: String, default: Boolean): View {
+    private fun switchRow(text: String, key: String, default: Boolean, enabled: Boolean = true): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1817,12 +1809,16 @@ class MainActivity : AppCompatActivity() {
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val sw = MaterialSwitch(this).apply {
             contentDescription = text // label for screen readers (R9)
-            isChecked = prefs.getBoolean(key, default)
+            tag = key
+            isEnabled = enabled
+            isChecked = enabled && prefs.getBoolean(key, default)
             setOnCheckedChangeListener { _, v ->
                 prefs.edit().putBoolean(key, v).apply()
-                if (key == "auto_saving" && !v) ProfileManager.restore(this@MainActivity)
-                if (key == "auto_saving" && v) showIntervalNoteOnce()
-                if (key == "auto_saving") showScreen(1)
+                if (key == "auto_saving") {
+                    if (v) showIntervalNoteOnce()
+                    BatteryCheckReceiver.check(this@MainActivity)
+                    showScreen(1)
+                }
             }
         }
         row.addView(sw)
@@ -1839,64 +1835,62 @@ class MainActivity : AppCompatActivity() {
     private fun setLevelAlertValue(value: Int, selected: Boolean) {
         val next = levelAlertValues().toMutableSet()
         if (selected) next.add(value) else next.remove(value)
-        prefs.edit()
-            .putStringSet(
-                BatteryCheckReceiver.PREF_LEVEL_ALERT_VALUES,
-                next.map { it.toString() }.toSet(),
-            )
-            .apply()
-        showScreen(1)
+        val edit = prefs.edit().putStringSet(
+            BatteryCheckReceiver.PREF_LEVEL_ALERT_VALUES, next.map { it.toString() }.toSet(),
+        )
+        if (!selected) {
+            val fired = alertState.getStringSet(BatteryCheckReceiver.PREF_LEVEL_ALERT_FIRED, emptySet()).orEmpty()
+            alertState.edit().putStringSet(BatteryCheckReceiver.PREF_LEVEL_ALERT_FIRED, fired - value.toString()).apply()
+        }
+        edit.apply()
     }
 
-    /**
-     * The level-alert picker in the rules 通知 group (v0.3.22):
-     * a label, one ChipGroup, and the honest lag note. Preset
-     * values are M3 Filter Chips (multi-select); values the user
-     * added themselves stand beside them as Input Chips whose
-     * close icon removes them; the last chip opens the slider
-     * dialog that adds a new value. Every change persists at once
-     * and re-renders this screen, the same pattern the switches
-     * use. The lag note sits right under the setting, as with the
-     * auto profile's interval note: judgement runs at the ~15-min
-     * check, so the notification can arrive late — said here,
-     * briefly, where the choice is made.
-     */
-    private fun levelAlertSection(): View {
+    private fun levelAlertSection(enabled: Boolean): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, 0) // switchRow rhythm
+            setPadding(0, dp(12), 0, 0)
         }
-        col.addView(
-            label("残量の通知", taBodyLarge, literalColor = colorOnSurface, center = false),
-        )
+        col.addView(label("残量の通知", taBodyLarge, literalColor = colorOnSurface, center = false))
         val selected = levelAlertValues()
-        val group = ChipGroup(this).apply {
-            isSingleSelection = false
+        val group = ChipGroup(this)
+        val presets = LEVEL_ALERT_PRESETS.associateWith { value ->
+            Chip(this).apply {
+                text = "$value%"
+                isEnabled = enabled
+                isCheckable = true
+                isChecked = enabled && value in selected
+                setOnCheckedChangeListener { _, checked -> setLevelAlertValue(value, checked) }
+                group.addView(this)
+            }
         }
-        LEVEL_ALERT_PRESETS.forEach { v ->
-            group.addView(
-                Chip(this).apply {
-                    text = "${v}%"
-                    isCheckable = true
-                    isChecked = v in selected
-                    setOnCheckedChangeListener { _, checked -> setLevelAlertValue(v, checked) }
-                },
-            )
+        fun addCustomChip(value: Int, index: Int = group.childCount) {
+            val chip = Chip(this).apply {
+                text = "$value%"
+                isEnabled = enabled
+                isCloseIconVisible = true
+                contentDescription = "残量 $value% の通知"
+                setOnCloseIconClickListener {
+                    setLevelAlertValue(value, false)
+                    group.removeView(this)
+                }
+            }
+            group.addView(chip, index)
         }
-        selected.filter { it !in LEVEL_ALERT_PRESETS }.sortedDescending().forEach { v ->
-            group.addView(
-                Chip(this).apply {
-                    text = "${v}%"
-                    isCloseIconVisible = true
-                    contentDescription = "残量 ${v}% の通知"
-                    setOnCloseIconClickListener { setLevelAlertValue(v, false) }
-                },
-            )
-        }
+        selected.filter { it !in presets }.sortedDescending().forEach { addCustomChip(it) }
         group.addView(
             Chip(this).apply {
                 text = "＋ 自分で決める"
-                setOnClickListener { showCustomLevelDialog() }
+                isEnabled = enabled
+                setOnClickListener {
+                    showCustomLevelDialog { value ->
+                        val preset = presets[value]
+                        if (preset != null) preset.isChecked = true
+                        else if (value !in levelAlertValues()) {
+                            setLevelAlertValue(value, true)
+                            addCustomChip(value, group.childCount - 1)
+                        }
+                    }
+                }
             },
         )
         val groupLp = LinearLayout.LayoutParams(
@@ -1905,7 +1899,7 @@ class MainActivity : AppCompatActivity() {
         groupLp.topMargin = dp(8)
         col.addView(group, groupLp)
         val note = label(
-            "チェックは約15分ごとのため、通知は残量に届いてから少し遅れることがあります",
+            "バックグラウンドでは端末の状態により通知が遅れることがあります。",
             taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
         )
         val noteLp = LinearLayout.LayoutParams(
@@ -1922,7 +1916,7 @@ class MainActivity : AppCompatActivity() {
      * Picking a preset value here simply selects that preset —
      * the stored set does not care how a value arrived.
      */
-    private fun showCustomLevelDialog() {
+    private fun showCustomLevelDialog(onAdd: (Int) -> Unit) {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
@@ -1941,7 +1935,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("通知する残量")
             .setView(container)
             .setPositiveButton("追加") { _, _ ->
-                setLevelAlertValue(slider.value.toInt(), true)
+                onAdd(slider.value.toInt())
             }
             .setNegativeButton("やめる", null)
             .show()
@@ -1977,9 +1971,8 @@ class MainActivity : AppCompatActivity() {
             "スマホから給電する" to listOf(
                 TipUi(
                     "スマホ同士をケーブルでつなぐ",
-                    "USB-C ケーブルで2台をつなぐと、片方からもう片方へ充電できます。" +
-                        "給電したい側のスマホで、接続時の通知から USB の設定を開き、「接続先のデバイスを充電」をONにします。" +
-                        "逆向きに充電されることもあるので、残量の減り方で向きを確認してください。",
+                    "対応する2台をUSB-Cケーブルでつなぎます。給電側のUSB設定に「接続先のデバイスを充電」があればオンにします。" +
+                        "項目が表示されないときは機種の説明書を確認し、電池アイコンでどちらが充電されているか確認してください。",
                 ),
                 TipUi(
                     "ワイヤレスで分け合う（逆充電）",
