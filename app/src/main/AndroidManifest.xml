@@ -7,10 +7,14 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".MochiApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
         android:label="もち守り"
         android:theme="@style/Theme.MochiMori">
         <activity
@@ -24,11 +28,16 @@
         <!-- Periodic battery check (AlarmManager, ~15 min). Not exported. -->
         <receiver
             android:name=".BatteryCheckReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- Home-screen widget (v0.3.12). APPWIDGET_UPDATE is a
              system-sent broadcast, so exported=false is safe; no extra
-             permission is involved (no boot receiver — updates ride the
-             30-min system schedule and the app's own periodic check). -->
+             permission is involved. Updates ride the 30-min system schedule
+             and the app's own periodic check. -->
         <receiver
             android:name=".MochiWidgetProvider"
             android:exported="false"

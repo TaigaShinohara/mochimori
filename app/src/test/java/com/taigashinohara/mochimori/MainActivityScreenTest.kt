@@ -185,6 +185,31 @@ class MainActivityScreenTest {
     }
 
     @Test
+    fun widgetTextFitsItsMinimumSize() {
+        val context = RuntimeEnvironment.getApplication()
+        val configuration = android.content.res.Configuration(context.resources.configuration)
+        configuration.fontScale = 2f
+        val largeTextContext = context.createConfigurationContext(configuration)
+        val widget = android.view.LayoutInflater.from(largeTextContext).inflate(R.layout.widget_mochi, null)
+        val title = widget.findViewById<TextView>(R.id.widget_label).apply {
+            val normal = BatteryJudge.judge(BatteryJudge.Input(100, 28f, 77, autoSavingEnabled = true))
+            text = WidgetUpdater.compactLabel(normal, hot = false)
+        }
+        val percent = widget.findViewById<TextView>(R.id.widget_percent).apply { text = "100%" }
+        val size = (110 * largeTextContext.resources.displayMetrics.density).toInt()
+        val spec = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+        widget.measure(spec, spec)
+        widget.layout(0, 0, size, size)
+        for (value in listOf(title, percent)) {
+            assertTrue(value.width > 0 && value.height > 0)
+            assertTrue("${value.text} ends at ${value.bottom}px in a ${size}px widget", value.bottom <= size)
+            val layout = value.layout
+            assertTrue(layout.lineCount > 0)
+            assertTrue(layout.getLineEnd(layout.lineCount - 1) == value.text.length)
+        }
+    }
+
+    @Test
     fun onboardingFlow_pagesAdvanceAndFinish() {
         val activity = launch(onboardingDone = false)
         assertNonBlank(activity, "何もしなくても、電池が持つ。")
@@ -195,8 +220,7 @@ class MainActivityScreenTest {
         clickButton(activity, "あとで")
         // Finishing onboarding lands on home and persists the flag.
         assertNonBlank(activity, "残量", "数値を見る")
-        val done = RuntimeEnvironment.getApplication()
-            .getSharedPreferences("rules", Context.MODE_PRIVATE)
+        val done = UserRules.read(RuntimeEnvironment.getApplication())
             .getBoolean("onboarding_done", false)
         assertEquals("onboarding_done must be persisted", true, done)
         val nav = allViews(activity.window.decorView)

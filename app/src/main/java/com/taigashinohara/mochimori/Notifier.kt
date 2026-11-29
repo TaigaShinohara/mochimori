@@ -35,15 +35,16 @@ object Notifier {
     }
 
     fun canPost(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= 33) {
-            return context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        }
-        return true
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    private fun post(context: Context, id: Int, title: String, text: String, icon: Int) {
-        if (!canPost(context)) return
+    private fun post(context: Context, id: Int, title: String, text: String, icon: Int): Boolean {
+        if (!canPost(context)) return false
         ensureChannel(context)
         val open = PendingIntent.getActivity(
             context, id,
@@ -57,17 +58,22 @@ object Notifier {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        context.getSystemService(NotificationManager::class.java)?.notify(id, n)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return try {
+            manager.notify(id, n)
+            canPost(context)
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
-    fun notifyCharge80(context: Context, levelPercent: Int) {
+    fun notifyCharge80(context: Context, levelPercent: Int): Boolean =
         post(
             context, ID_CHARGE_80,
             "充電 $levelPercent% になりました",
             "ここで抜くと電池が長持ちします",
             android.R.drawable.ic_lock_idle_charging,
         )
-    }
 
     /**
      * A user-chosen level threshold was reached while discharging
@@ -77,21 +83,19 @@ object Notifier {
      * audit: with the same number, the body would just restate
      * the title).
      */
-    fun notifyLevel(context: Context, thresholdPercent: Int, levelPercent: Int) {
+    fun notifyLevel(context: Context, thresholdPercent: Int, levelPercent: Int): Boolean =
         post(
             context, ID_LEVEL_BASE + thresholdPercent,
-            "残量が ${thresholdPercent}% になりました",
+            "残量が ${thresholdPercent}% 以下になりました",
             if (levelPercent != thresholdPercent) "いまの残量は ${levelPercent}% です" else "",
             android.R.drawable.ic_lock_idle_low_battery,
         )
-    }
 
-    fun notifyHeat(context: Context, tempC: Float) {
+    fun notifyHeat(context: Context, tempC: Float): Boolean =
         post(
             context, ID_HEAT,
             "電池が熱くなっています",
             "現在 ${String.format("%.1f", tempC)}℃。冷ましてから使うと長持ちします",
             android.R.drawable.ic_dialog_alert,
         )
-    }
 }

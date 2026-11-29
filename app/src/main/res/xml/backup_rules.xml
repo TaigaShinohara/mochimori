@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="profile_state.xml" />
+    <exclude domain="sharedpref" path="rules.xml" />
+    <exclude domain="sharedpref" path="battery_history.xml" />
+</full-backup-content>
