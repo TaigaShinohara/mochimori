@@ -44,7 +44,7 @@ class ChecklistSheetTest {
         assertEquals("設定を開く", s.actionLabel)
         val a = plan(SavingChecklist.Status.NG, appScreen)
         assertEquals(ChecklistSheet.PrimaryAction.OPEN_DESTINATION, a.primaryAction)
-        assertEquals("ルール画面を開く", a.actionLabel)
+        assertEquals("設定画面を開く", a.actionLabel)
     }
 
     @Test fun ok_neverReapplies_opensTheDestination() {
@@ -60,7 +60,7 @@ class ChecklistSheetTest {
         assertEquals("設定を開く", s.actionLabel)
         val a = plan(SavingChecklist.Status.OK, appScreen)
         assertEquals(ChecklistSheet.PrimaryAction.OPEN_DESTINATION, a.primaryAction)
-        assertEquals("ルール画面を開く", a.actionLabel)
+        assertEquals("設定画面を開く", a.actionLabel)
     }
 
     @Test fun unknown_opensTheDestination_withTheCheckingLine() {

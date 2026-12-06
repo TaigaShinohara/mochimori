@@ -128,6 +128,34 @@ class MainActivityScreenTest {
         settle(root)
     }
 
+    private fun bottomNav(activity: MainActivity): BottomNavigationView =
+        allViews(activity.window.decorView)
+            .filterIsInstance<BottomNavigationView>().first()
+
+    private fun toolbar(activity: MainActivity) =
+        allViews(activity.window.decorView)
+            .filterIsInstance<com.google.android.material.appbar.MaterialToolbar>().first()
+
+    /** Open 設定 through the toolbar gear, as a user would (v0.4.8). */
+    private fun openSettings(activity: MainActivity) {
+        val bar = toolbar(activity)
+        assertTrue(
+            "gear action must be visible on home",
+            bar.menu.findItem(R.id.action_settings).isVisible,
+        )
+        bar.menu.performIdentifierAction(R.id.action_settings, 0)
+        settle(activity.window.decorView)
+    }
+
+    /** Open ステータス by tapping home's level strip (v0.4.8). */
+    private fun openStatus(activity: MainActivity) {
+        val root = activity.window.decorView
+        val strip = allViews(root).firstOrNull { it.tag == "home:level" }
+        assertTrue("level strip not found on home", strip != null)
+        strip!!.performClick()
+        settle(root)
+    }
+
     // ---------- Screenshot tests (Roborazzi goldens) ----------
 
     @Test
@@ -151,15 +179,27 @@ class MainActivityScreenTest {
         assertTrue("face view missing on home", face != null)
         assertTrue("face view measured 0 high (blank face shape)", face!!.height > 0)
         assertTrue("face view measured 0 wide", face.width > 0)
+        // v0.4.8: the level strip stands at the top of home.
+        val strip = allViews(activity.window.decorView).firstOrNull { it.tag == "home:level" }
+        assertTrue("level strip missing on home", strip != null)
+        assertTrue("level strip measured 0 high", strip!!.height > 0)
         capture(activity.window.decorView, "homeScreen_rendersNonBlank")
     }
 
     @Test
-    fun rulesScreen_rendersNonBlank() {
+    fun settingsScreen_rendersNonBlank() {
         val activity = launch(onboardingDone = true)
-        selectTab(activity, R.id.nav_rules)
+        openSettings(activity)
         assertNonBlank(activity, "残量で自動で変わる")
-        capture(activity.window.decorView, "rulesScreen_rendersNonBlank")
+        capture(activity.window.decorView, "settingsScreen_rendersNonBlank")
+    }
+
+    @Test
+    fun statusScreen_rendersNonBlank() {
+        val activity = launch(onboardingDone = true)
+        openStatus(activity)
+        assertNonBlank(activity, "節電の貯金（推定）", "バッジ", "Lv1 節電みならい")
+        capture(activity.window.decorView, "statusScreen_rendersNonBlank")
     }
 
     @Test
@@ -176,11 +216,48 @@ class MainActivityScreenTest {
     fun tabSwitching_showsEachScreen() {
         val activity = launch(onboardingDone = true)
         assertNonBlank(activity, "残量")
-        selectTab(activity, R.id.nav_rules)
-        assertNonBlank(activity, "残量で自動で変わる")
+        // v0.4.8: the Navigation Bar holds exactly two destinations.
+        assertEquals("bottom nav must have 2 items", 2, bottomNav(activity).menu.size())
         selectTab(activity, R.id.nav_tips)
         assertNonBlank(activity, "充電のコツ")
         selectTab(activity, R.id.nav_home)
+        assertNonBlank(activity, "残量", "数値を見る")
+    }
+
+    @Test
+    fun pushedScreens_openAndReturnHome() {
+        val activity = launch(onboardingDone = true)
+        // 設定 opens from the toolbar gear; the bottom bar hides
+        // while a pushed screen is up, and the toolbar offers the
+        // way back (its navigation click is wired to home).
+        openSettings(activity)
+        assertNonBlank(activity, "残量で自動で変わる", "自動節電")
+        assertEquals(
+            "bottom nav must hide on a pushed screen",
+            View.GONE, bottomNav(activity).visibility,
+        )
+        assertEquals("設定", toolbar(activity).title?.toString())
+        // The back arrow's listener routes to showScreen(0); the
+        // same route is reachable by selecting home in the
+        // (currently hidden) bar, which is what we drive here.
+        bottomNav(activity).selectedItemId = R.id.nav_home
+        settle(activity.window.decorView)
+        assertNonBlank(activity, "残量", "数値を見る")
+        assertEquals(
+            "bottom nav must return on home",
+            View.VISIBLE, bottomNav(activity).visibility,
+        )
+        // ステータス opens from the level strip and shows the
+        // savings picture and the badge shelf.
+        openStatus(activity)
+        assertNonBlank(activity, "節電の貯金（推定）", "バッジ")
+        assertEquals("ステータス", toolbar(activity).title?.toString())
+        assertEquals(
+            "bottom nav must hide on the status screen",
+            View.GONE, bottomNav(activity).visibility,
+        )
+        bottomNav(activity).selectedItemId = R.id.nav_home
+        settle(activity.window.decorView)
         assertNonBlank(activity, "残量", "数値を見る")
     }
 
