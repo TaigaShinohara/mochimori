@@ -43,12 +43,28 @@ object Notifier {
             manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    private fun post(context: Context, id: Int, title: String, text: String, icon: Int): Boolean {
+    private fun post(
+        context: Context, id: Int, title: String, text: String, icon: Int,
+        landing: Int = 0,
+    ): Boolean {
         if (!canPost(context)) return false
         ensureChannel(context)
+        // Landing (transition review M-1/L-4): the same flags the
+        // widget's tap intent carries — NEW_TASK | CLEAR_TOP — so a
+        // notification tap reuses the running instance (launchMode
+        // singleTop hands it onNewIntent) instead of stacking a
+        // second MainActivity over the screen the user was on.
+        // The landing extra names the screen: level alerts open
+        // ステータス, where the level and badges live; the charge
+        // and heat alerts land on home, whose face and reason line
+        // carry their state.
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_LANDING, landing)
+        }
         val open = PendingIntent.getActivity(
             context, id,
-            Intent(context, MainActivity::class.java),
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = Notification.Builder(context, CHANNEL_ID)
@@ -89,6 +105,9 @@ object Notifier {
             "残量が ${thresholdPercent}% 以下になりました",
             if (levelPercent != thresholdPercent) "いまの残量は ${levelPercent}% です" else "",
             android.R.drawable.ic_lock_idle_low_battery,
+            // A level alert is about the savings level: its tap
+            // lands on the status screen (L-4), not home.
+            landing = 3,
         )
 
     fun notifyHeat(context: Context, tempC: Float): Boolean =

@@ -20,6 +20,7 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -32,6 +33,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -339,6 +341,19 @@ import kotlin.math.roundToLong
  * loses the 「いまの数値」 heading over its one self-describing
  * line. BatteryJudge.title is unchanged: it remains the widget
  * label's and the spoken status's source.
+ * v0.4.11: the transition review's full fix list (audit
+ * docs/TRANSITION_REVIEW_2026-12-06.md, DESIGN §28). The device
+ * back button now returns from the pushed screens to home and
+ * steps back through onboarding (H-1/L-2); notification taps land
+ * like widget taps — CLEAR_TOP, one instance, and a landing extra
+ * (level alerts open ステータス) (M-1/L-4); the current screen,
+ * the fold/accordion states, per-screen scroll and the pending
+ * permission flow survive recreation (M-2/L-1/L-3); screen
+ * switches carry one quiet M3 transition, suppressed when the OS
+ * asks for reduced motion (M-3); the face's entrance plays once
+ * per activity instead of on every rebuild (M-4); guides into
+ * 設定 land on the switch they name (M-5); and external-settings
+ * launches are guarded against double taps (L-5).
  */
 class MainActivity : AppCompatActivity() {
 
@@ -363,6 +378,36 @@ class MainActivity : AppCompatActivity() {
      *  resolved (audit H-2) — launching it immediately would cover the
      *  permission dialog before the user can answer it. */
     private var pendingWriteSettingsRequest = false
+    /** Per-screen scroll positions (transition review L-1): kept
+     *  per screen index, so leaving a screen and coming back
+     *  restores the place — until v0.4.10 only a rebuild of the
+     *  SAME screen kept its scroll. Saved across recreation (M-2). */
+    private val scrollByScreen = mutableMapOf<Int, Int>()
+    /** The screen shown before the current one (-1 = none yet):
+     *  gives the transition animation its direction (M-3) and
+     *  suppresses it on the very first show and on rebuilds. */
+    private var lastShownScreen = -1
+    /** The face's entrance (M-4) plays once per activity instance;
+     *  home rebuilds hand the new face this flag so the entrance
+     *  crossfade does not replay on every return home. */
+    private var faceEntrancePlayed = false
+    /** Which app dialog is open, for recreation restore (L-3):
+     *  one of the DIALOG_* names, or null. Set when a dialog is
+     *  shown, cleared when it is dismissed. */
+    private var openDialog: String? = null
+    /** The checklist item whose guide sheet is open (L-3). */
+    private var guideDialogItem: SavingChecklist.Item? = null
+    /** True only in the first onResume after a recreation that had
+     *  a dialog open: the dialog is re-shown once, then this clears. */
+    private var dialogRestorePending = false
+    /** The custom level dialog's slider value (L-3): lives here,
+     *  not in the dialog's own view, so recreation keeps it. */
+    private var customLevelSliderValue = 25
+    /** External-settings launch guard (L-5): the uptime of the
+     *  last launch; a second launch inside the guard window is
+     *  dropped. Starts one window in the past so the first launch
+     *  always passes. */
+    private var lastExternalLaunchMs = -EXTERNAL_LAUNCH_GUARD_MS
     private var syncingNav = false
     private var batteryReceiverRegistered = false
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -405,8 +450,39 @@ class MainActivity : AppCompatActivity() {
     // Spacing rhythm tokens (v0.3.1 design pass): one page margin, one card
     // gap, one card padding, one primary-action gap for every screen, so all
     // screens breathe at the same rhythm. See docs/DESIGN_REVIEW_v0.3.0.md.
-    private companion object {
+    companion object {
+        /** Landing extra for intents that open the app (transition
+         *  review M-1/L-4): the screen index to show. Notification
+         *  and widget intents carry it (or omit it = home), so every
+         *  entrance lands the same way. */
+        const val EXTRA_LANDING = "mochimori.landing"
+
         const val NOTIFICATION_PERMISSION_REQUEST = 42
+
+        // Saved-state keys (transition review M-2): what recreation
+        // must hand back — the current screen, the fold/accordion
+        // states, per-screen scroll, the onboarding page, the
+        // pending permission flow, the face's entrance and any open
+        // dialog (L-3).
+        const val KEY_SCREEN = "state.screen"
+        const val KEY_DETAILS_OPEN = "state.detailsOpen"
+        const val KEY_NORMAL_OPEN = "state.normalChecklistOpen"
+        const val KEY_LIMIT_OPEN = "state.limitChecklistOpen"
+        const val KEY_ONBOARDING_PAGE = "state.onboardingPage"
+        const val KEY_PENDING_WRITE = "state.pendingWriteSettingsRequest"
+        const val KEY_FACE_ENTERED = "state.faceEntrancePlayed"
+        const val KEY_DIALOG = "state.openDialog"
+        const val KEY_GUIDE_ITEM = "state.guideDialogItem"
+        const val KEY_SLIDER = "state.customLevelSliderValue"
+        const val KEY_SCROLL_PREFIX = "state.scroll."
+
+        // Open-dialog names for KEY_DIALOG (L-3).
+        const val DIALOG_GUIDE = "guide"
+        const val DIALOG_COOLING = "cooling"
+        const val DIALOG_CUSTOM_LEVEL = "customLevel"
+
+        // Double-tap guard for external settings launches (L-5).
+        const val EXTERNAL_LAUNCH_GUARD_MS = 800L
         const val PAGE_PAD_H = 20
         const val CARD_GAP = 12
         const val CARD_PAD_H = 16
@@ -534,11 +610,133 @@ class MainActivity : AppCompatActivity() {
         Notifier.ensureChannel(this)
         BatteryCheckReceiver.schedule(this)
 
+        registerBackHandler()
+        // Recreation (rotation, dark-mode switch, process death)
+        // hands the previous instance's place back (transition
+        // review M-2): the restored state wins over the launch
+        // intent, which may be the stale notification intent that
+        // first opened the app.
+        if (savedInstanceState != null) restoreState(savedInstanceState)
         if (!prefs.getBoolean("onboarding_done", false)) {
             bottomNav.visibility = View.GONE
-            showOnboarding(0)
+            showOnboarding(onboardingPage)
         } else {
-            showScreen(0)
+            if (savedInstanceState == null) {
+                val landing = intent?.getIntExtra(EXTRA_LANDING, -1) ?: -1
+                if (landing in 0..3) currentScreen = landing
+            }
+            showScreen(currentScreen)
+        }
+    }
+
+    /**
+     * A new intent for the running instance (transition review
+     * M-1): with launchMode singleTop + CLEAR_TOP, notification
+     * and widget taps reuse this instance instead of stacking a
+     * second one, and the landing extra decides the screen —
+     * level alerts open ステータス (L-4), everything else home.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!prefs.getBoolean("onboarding_done", false)) return
+        val landing = intent.getIntExtra(EXTRA_LANDING, 0)
+        showScreen(if (landing in 0..3) landing else 0)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // The outgoing screen's scroll joins the per-screen record
+        // before the system tears the views down (L-1).
+        (content.getChildAt(0) as? ScrollView)?.let {
+            scrollByScreen[currentScreen] = it.scrollY
+        }
+        outState.putInt(KEY_SCREEN, currentScreen)
+        outState.putBoolean(KEY_DETAILS_OPEN, detailsOpen)
+        outState.putBoolean(KEY_NORMAL_OPEN, normalChecklistOpen)
+        outState.putBoolean(KEY_LIMIT_OPEN, limitChecklistOpen)
+        outState.putInt(KEY_ONBOARDING_PAGE, onboardingPage)
+        outState.putBoolean(KEY_PENDING_WRITE, pendingWriteSettingsRequest)
+        outState.putBoolean(KEY_FACE_ENTERED, faceEntrancePlayed)
+        outState.putString(KEY_DIALOG, openDialog)
+        outState.putInt(KEY_GUIDE_ITEM, guideDialogItem?.ordinal ?: -1)
+        outState.putInt(KEY_SLIDER, customLevelSliderValue)
+        for (screen in 0..3) {
+            outState.putInt(KEY_SCROLL_PREFIX + screen, scrollByScreen[screen] ?: 0)
+        }
+    }
+
+    /** The restore half of onSaveInstanceState (M-2). */
+    private fun restoreState(state: Bundle) {
+        currentScreen = state.getInt(KEY_SCREEN, 0)
+        detailsOpen = state.getBoolean(KEY_DETAILS_OPEN, false)
+        normalChecklistOpen = state.getBoolean(KEY_NORMAL_OPEN, false)
+        limitChecklistOpen = state.getBoolean(KEY_LIMIT_OPEN, false)
+        onboardingPage = state.getInt(KEY_ONBOARDING_PAGE, 0)
+        pendingWriteSettingsRequest = state.getBoolean(KEY_PENDING_WRITE, false)
+        faceEntrancePlayed = state.getBoolean(KEY_FACE_ENTERED, false)
+        customLevelSliderValue = state.getInt(KEY_SLIDER, 25)
+        openDialog = state.getString(KEY_DIALOG)
+        val itemOrdinal = state.getInt(KEY_GUIDE_ITEM, -1)
+        guideDialogItem = SavingChecklist.Item.values().getOrNull(itemOrdinal)
+        dialogRestorePending = openDialog != null
+        for (screen in 0..3) {
+            val y = state.getInt(KEY_SCROLL_PREFIX + screen, 0)
+            if (y > 0) scrollByScreen[screen] = y
+        }
+    }
+
+    /**
+     * The device back button (transition review H-1): the pushed
+     * screens return home, onboarding steps back a page (L-2), and
+     * on the tab screens the press falls through to the system
+     * (finish), as before. Until v0.4.10 there was no handler at
+     * all, so back on 設定／ステータス closed the app.
+     */
+    private fun registerBackHandler() {
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    !prefs.getBoolean("onboarding_done", false) && onboardingPage > 0 ->
+                        showOnboarding(onboardingPage - 1)
+                    currentScreen == 1 || currentScreen == 3 -> showScreen(0)
+                    else -> {
+                        // Nothing in-app to go back to: hand the
+                        // press to the system's default (finish).
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, callback)
+    }
+
+    /** Re-show the dialog that was open across a recreation (L-3),
+     *  once, from onResume — after the screen under it is rebuilt. */
+    private fun reshowRestoredDialog() {
+        when (openDialog) {
+            DIALOG_COOLING -> showCoolingDialog()
+            DIALOG_CUSTOM_LEVEL -> showCustomLevelDialog { value ->
+                // The original dialog's callback updated the chips
+                // in place; after a recreation the screen is rebuilt
+                // anyway, so storing the value and rebuilding the
+                // settings screen reaches the same end state.
+                setLevelAlertValue(value, true)
+                showScreen(1)
+            }
+            DIALOG_GUIDE -> guideDialogItem?.let { item ->
+                val s = snap
+                if (s != null) {
+                    val input = readChecklistInput(s)
+                    val entry = (
+                        SavingChecklist.evaluateNormal(input) +
+                            SavingChecklist.evaluateLimit(input)
+                        ).firstOrNull { it.item == item }
+                    if (entry != null) showChecklistGuide(entry)
+                }
+            }
         }
     }
 
@@ -547,6 +745,10 @@ class MainActivity : AppCompatActivity() {
         if (prefs.getBoolean("onboarding_done", false)) {
             BatteryCheckReceiver.check(this)
             showScreen(currentScreen)
+        }
+        if (dialogRestorePending) {
+            dialogRestorePending = false
+            reshowRestoredDialog()
         }
         ContextCompat.registerReceiver(
             this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
@@ -597,13 +799,29 @@ class MainActivity : AppCompatActivity() {
         content.addView(view)
     }
 
-    private fun showScreen(index: Int) {
-        val previousScroll = (content.getChildAt(0) as? ScrollView).takeIf { index == currentScreen }
+    /**
+     * Show one screen. [landingTag], when given, names a view on
+     * the new screen to bring into view (transition review M-5:
+     * guides into 設定 land on the switch they name, not at the
+     * top of the screen).
+     *
+     * Scroll: the outgoing screen's position joins the per-screen
+     * record (L-1), and the incoming screen returns to its own
+     * recorded position — a same-screen rebuild lands where it
+     * was, as before, and focus / accessibility focus are carried
+     * over on that path only.
+     */
+    private fun showScreen(index: Int, landingTag: String? = null) {
+        val outgoing = content.getChildAt(0) as? ScrollView
+        if (outgoing != null) scrollByScreen[currentScreen] = outgoing.scrollY
+        val sameScreen = index == currentScreen
+        val previousScroll = outgoing.takeIf { sameScreen }
         val scrollY = previousScroll?.scrollY ?: 0
         val focusTag = previousScroll?.findFocus()?.tag
         val accessibilityTag = if (getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true) {
             previousScroll?.accessibilityFocusTag()
         } else null
+        val previousScreen = lastShownScreen
         currentScreen = index
         // Chrome per screen kind (v0.4.8): the two TAB screens
         // (0 home / 2 tips) keep the Navigation Bar and the plain
@@ -641,16 +859,87 @@ class MainActivity : AppCompatActivity() {
             else -> buildHome()
         }
         setContent(screen)
-        if (screen is ScrollView && previousScroll != null) {
+        if (screen is ScrollView) {
+            // A landing request outranks the recorded scroll.
+            val targetScroll = when {
+                landingTag != null -> null
+                sameScreen -> scrollY
+                else -> scrollByScreen[index] ?: 0
+            }
             screen.doOnLayout {
-                if (focusTag != null) screen.findViewWithTag<View>(focusTag)?.requestFocus()
-                screen.scrollTo(0, scrollY)
-                if (accessibilityTag != null) {
+                if (previousScroll != null && focusTag != null) {
+                    screen.findViewWithTag<View>(focusTag)?.requestFocus()
+                }
+                if (targetScroll != null && targetScroll > 0) {
+                    screen.scrollTo(0, targetScroll)
+                }
+                if (previousScroll != null && accessibilityTag != null) {
                     screen.findViewWithTag<View>(accessibilityTag)
                         ?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
                 }
+                if (landingTag != null) bringTagIntoView(screen, landingTag)
             }
         }
+        animateScreenTransition(screen, previousScreen, index)
+        lastShownScreen = index
+    }
+
+    /** Scroll the settings screen so [tag]'s view is visible (M-5). */
+    private fun bringTagIntoView(root: View, tag: String) {
+        val target = root.findViewWithTag<View>(tag) ?: return
+        target.requestRectangleOnScreen(
+            android.graphics.Rect(0, 0, target.width, target.height), false,
+        )
+    }
+
+    /**
+     * The one screen-transition motion (transition review M-3):
+     * a 200ms fade, with a slight 16dp slide whose direction says
+     * push (in from the right) or return (in from the left); tab
+     * switches fade in place. Until v0.4.10 every switch was an
+     * instant cut. When the OS asks for reduced motion — the same
+     * ANIMATOR_DURATION_SCALE read the face uses — the switch
+     * stays instant. The first show and same-screen rebuilds do
+     * not animate.
+     */
+    private fun animateScreenTransition(view: View, from: Int, to: Int) {
+        if (from < 0 || from == to || motionReduced()) return
+        val pushedFrom = from == 1 || from == 3
+        val pushedTo = to == 1 || to == 3
+        view.alpha = 0f
+        view.translationX = when {
+            pushedTo && !pushedFrom -> dp(16).toFloat()
+            pushedFrom && !pushedTo -> -dp(16).toFloat()
+            else -> 0f
+        }
+        view.animate().alpha(1f).translationX(0f)
+            .setDuration(200L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
+    }
+
+    /** True when the user asked the OS to reduce motion — the
+     *  same ANIMATOR_DURATION_SCALE read the face makes. */
+    private fun motionReduced(): Boolean = try {
+        Settings.Global.getFloat(
+            contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+        ) == 0f
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Double-tap guard for launches into the system's settings
+     * (transition review L-5): the first launch claims the window,
+     * a repeat inside it is dropped. The in-app destinations are
+     * idempotent rebuilds and need no guard; only the external
+     * startActivity calls share this gate.
+     */
+    private fun claimExternalLaunch(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastExternalLaunchMs < EXTERNAL_LAUNCH_GUARD_MS) return false
+        lastExternalLaunchMs = now
+        return true
     }
 
     private fun View.accessibilityFocusTag(): Any? {
@@ -950,11 +1239,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestWriteSettings() {
+        if (!claimExternalLaunch()) return
         val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
         startActivity(intent)
     }
 
     private fun openNotificationSettings() {
+        if (!claimExternalLaunch()) return
         val manager = getSystemService(android.app.NotificationManager::class.java)
         val channelDisabled = manager?.areNotificationsEnabled() == true &&
             manager.getNotificationChannel(Notifier.CHANNEL_ID)?.importance ==
@@ -1000,7 +1291,12 @@ class MainActivity : AppCompatActivity() {
             // liquid's heat colour, the mouth and the cooling
             // objects all follow the checklist scene.
             heatScene = faceHeatScene
+            // Entrance (transition review M-4): a rebuilt face
+            // inherits whether the entrance already played in this
+            // activity, so returning home does not replay it.
+            entranceAlreadyPlayed = faceEntrancePlayed
         }
+        faceEntrancePlayed = true
         // The level strip (v0.4.8): the savings level's standing
         // home is now the TOP of this screen — one compact tappable
         // band (level + name, a slim progress bar, the distance to
@@ -1557,6 +1853,7 @@ class MainActivity : AppCompatActivity() {
      *  settings screen IS the consent flow. Falls back to the
      *  general settings on builds that lack the dedicated screen. */
     private fun openUsageAccessSettings() {
+        if (!claimExternalLaunch()) return
         try {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         } catch (e: Exception) {
@@ -1565,6 +1862,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBatterySaverSettings() {
+        if (!claimExternalLaunch()) return
         try {
             startActivity(Intent("android.settings.BATTERY_SAVER_SETTINGS"))
         } catch (e: Exception) {
@@ -1798,7 +2096,11 @@ class MainActivity : AppCompatActivity() {
             isClickable = true
             isFocusable = true
             contentDescription = "限界まで節電は設定で切り替え"
-            setOnClickListener { showScreen(1) }
+            // Landing (transition review M-5): the settings screen
+            // opens with this row's own switch in view, not at the
+            // top of the screen — the switch sits in the back half,
+            // past the stages, notifications and haptics.
+            setOnClickListener { showScreen(1, landingTag = "limit_mode") }
         }
         val tv = label(
             "限界まで節電は設定で切り替え", taBodyMedium,
@@ -1971,6 +2273,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        // Recreation restore (transition review L-3): the open
+        // dialog is named in the saved state and re-shown after a
+        // recreation; acting or dismissing clears the record, so a
+        // dialog the user already closed never comes back.
+        openDialog = DIALOG_GUIDE
+        guideDialogItem = entry.item
+        builder.setOnDismissListener {
+            if (openDialog == DIALOG_GUIDE) {
+                openDialog = null
+                guideDialogItem = null
+            }
+        }
         builder.show()
     }
 
@@ -2024,7 +2338,8 @@ class MainActivity : AppCompatActivity() {
                     // WRITE_SETTINGS permission (see SavingChecklist).
                     requestWriteSettings()
                 } else {
-                    showScreen(1)
+                    // Landing (M-5): on the auto-saving switch.
+                    showScreen(1, landingTag = "auto_saving")
                 }
             // v0.3.16 rows: each goes to the settings screen that
             // owns the switch, with the wireless/sound screens as
@@ -2049,6 +2364,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDisplaySettings() {
+        if (!claimExternalLaunch()) return
         try {
             startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
         } catch (e: Exception) {
@@ -2062,6 +2378,7 @@ class MainActivity : AppCompatActivity() {
      * implement the direct one.
      */
     private fun openSettingsAction(action: String, fallback: String?) {
+        if (!claimExternalLaunch()) return
         try {
             startActivity(Intent(action))
         } catch (e: Exception) {
@@ -2075,6 +2392,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCoolingDialog() {
+        openDialog = DIALOG_COOLING
         MaterialAlertDialogBuilder(this)
             .setTitle("電池を冷ますには")
             .setMessage(
@@ -2083,6 +2401,9 @@ class MainActivity : AppCompatActivity() {
                     "・ケースを外して、涼しい場所で休ませる",
             )
             .setPositiveButton("わかった", null)
+            .setOnDismissListener {
+                if (openDialog == DIALOG_COOLING) openDialog = null
+            }
             .show()
     }
 
@@ -2396,23 +2717,33 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
         }
-        val valueLabel = label("25%", taTitleLarge, literalColor = colorOnSurface)
+        val valueLabel = label("$customLevelSliderValue%", taTitleLarge, literalColor = colorOnSurface)
         container.addView(valueLabel)
         val slider = com.google.android.material.slider.Slider(this).apply {
             valueFrom = 5f
             valueTo = 95f
             stepSize = 5f
-            value = 25f
-            addOnChangeListener { _, v, _ -> valueLabel.text = "${v.toInt()}%" }
+            // The value lives in an activity field (transition
+            // review L-3), not only in this dialog's view, so a
+            // recreation mid-adjustment keeps the chosen value.
+            value = customLevelSliderValue.toFloat()
+            addOnChangeListener { _, v, _ ->
+                customLevelSliderValue = v.toInt()
+                valueLabel.text = "${v.toInt()}%"
+            }
         }
         container.addView(slider)
+        openDialog = DIALOG_CUSTOM_LEVEL
         MaterialAlertDialogBuilder(this)
             .setTitle("通知する残量")
             .setView(container)
             .setPositiveButton("追加") { _, _ ->
-                onAdd(slider.value.toInt())
+                onAdd(customLevelSliderValue)
             }
             .setNegativeButton("やめる", null)
+            .setOnDismissListener {
+                if (openDialog == DIALOG_CUSTOM_LEVEL) openDialog = null
+            }
             .show()
     }
 

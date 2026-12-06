@@ -24,9 +24,14 @@
         android:icon="@mipmap/ic_launcher"
         android:label="もち守り"
         android:theme="@style/Theme.MochiMori">
+        <!-- singleTop (transition review M-1): notification and
+             widget taps carry CLEAR_TOP, so a running instance is
+             reused via onNewIntent instead of a second instance
+             stacking over the screen in use. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

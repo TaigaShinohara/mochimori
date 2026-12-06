@@ -1,17 +1,25 @@
 package com.taigashinohara.mochimori
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ScrollView
 import android.widget.TextView
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.slider.Slider
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,8 +27,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
 
 /**
  * Pre-delivery UI verification on the JVM (docs/UI_VERIFICATION.md).
@@ -83,10 +93,41 @@ class MainActivityScreenTest {
         shadowOf(Looper.getMainLooper()).idle()
         fun pin(v: View) {
             v.alpha = 1f
+            // The screen-transition animation (v0.4.11, M-3) also
+            // slides the incoming screen; pin the offsets too so a
+            // capture is the settled frame, not a mid-transition one.
+            v.translationX = 0f
+            v.translationY = 0f
             if (v is ViewGroup) for (i in 0 until v.childCount) pin(v.getChildAt(i))
         }
         pin(root)
     }
+
+    private fun launchController(onboardingDone: Boolean): ActivityController<MainActivity> {
+        seedPrefs(onboardingDone)
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        controller.setup()
+        settle(controller.get().window.decorView)
+        return controller
+    }
+
+    /** The device back button, through the real dispatcher (H-1). */
+    private fun pressBack(activity: MainActivity) {
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle(activity.window.decorView)
+    }
+
+    /** The toolbar's back arrow itself, not a substitute route (T-1). */
+    private fun clickBackArrow(activity: MainActivity) {
+        val bar = toolbar(activity)
+        val navButton = allViews(bar).filterIsInstance<ImageButton>().firstOrNull()
+        assertTrue("toolbar back arrow not found", navButton != null)
+        navButton!!.performClick()
+        settle(activity.window.decorView)
+    }
+
+    private fun contentScroll(activity: MainActivity): ScrollView =
+        allViews(activity.window.decorView).filterIsInstance<ScrollView>().first()
 
     private fun allViews(root: View, out: MutableList<View> = mutableListOf()): List<View> {
         out.add(root)
@@ -243,11 +284,11 @@ class MainActivityScreenTest {
             View.GONE, bottomNav(activity).visibility,
         )
         assertEquals("設定", toolbar(activity).title?.toString())
-        // The back arrow's listener routes to showScreen(0); the
-        // same route is reachable by selecting home in the
-        // (currently hidden) bar, which is what we drive here.
-        bottomNav(activity).selectedItemId = R.id.nav_home
-        settle(activity.window.decorView)
+        // Return through the back arrow itself (transition review
+        // T-1: this used to be driven through the hidden bottom
+        // nav's selection, which left the arrow's own listener —
+        // and the device back button — unverified).
+        clickBackArrow(activity)
         assertNonBlank(activity, "残量", "数値を見る")
         assertEquals(
             "bottom nav must return on home",
@@ -262,9 +303,229 @@ class MainActivityScreenTest {
             "bottom nav must hide on the status screen",
             View.GONE, bottomNav(activity).visibility,
         )
-        bottomNav(activity).selectedItemId = R.id.nav_home
+        // And back out of it with the device back button (H-1).
+        pressBack(activity)
+        assertNonBlank(activity, "残量", "数値を見る")
+    }
+
+    // ---------- Transition review fixes (v0.4.11) ----------
+
+    @Test
+    fun deviceBack_returnsFromSettings() {
+        val activity = launch(onboardingDone = true)
+        openSettings(activity)
+        pressBack(activity)
+        assertNonBlank(activity, "残量", "数値を見る")
+        assertEquals(
+            "bottom nav must return after device back",
+            View.VISIBLE, bottomNav(activity).visibility,
+        )
+    }
+
+    @Test
+    fun deviceBack_onHomeFinishes() {
+        val activity = launch(onboardingDone = true)
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertTrue("back on a tab screen keeps the system default (finish)", shadowOf(activity).isFinishing)
+    }
+
+    @Test
+    fun onboardingBack_stepsBackPages() {
+        val activity = launch(onboardingDone = false)
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "正直な線引き")
+        pressBack(activity)
+        assertNonBlank(activity, "何もしなくても、電池が持つ。")
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "許可のお願い")
+        pressBack(activity)
+        assertNonBlank(activity, "正直な線引き")
+    }
+
+    @Test
+    fun recreate_preservesPushedScreen() {
+        val controller = launchController(onboardingDone = true)
+        openSettings(controller.get())
+        controller.recreate()
+        val recreated = controller.get()
+        settle(recreated.window.decorView)
+        assertNonBlank(recreated, "残量で自動で変わる")
+        assertEquals("設定", toolbar(recreated).title?.toString())
+        assertEquals(
+            "bottom nav must stay hidden on the restored pushed screen",
+            View.GONE, bottomNav(recreated).visibility,
+        )
+    }
+
+    @Test
+    fun recreate_preservesChecklistExpansion() {
+        val controller = launchController(onboardingDone = true)
+        val activity = controller.get()
+        val head = allViews(activity.window.decorView)
+            .firstOrNull { it.tag == "home:checklist:false" }
+        assertTrue("checklist head not found", head != null)
+        head!!.performClick()
+        settle(activity.window.decorView)
+        assertTrue(
+            "rows must show once expanded",
+            texts(activity.window.decorView).any { it.contains("明るさ") },
+        )
+        controller.recreate()
+        val recreated = controller.get()
+        settle(recreated.window.decorView)
+        assertTrue(
+            "checklist expansion must survive recreation (M-2)",
+            texts(recreated.window.decorView).any { it.contains("明るさ") },
+        )
+    }
+
+    @Test
+    fun configurationChange_preservesScreen() {
+        val controller = launchController(onboardingDone = true)
+        openSettings(controller.get())
+        val activity = controller.get()
+        // A dark-mode flip: the DayNight theme recreates the
+        // activity (no configChanges in the manifest), which is
+        // exactly the M-2 loss path.
+        val flipped = Configuration(activity.resources.configuration)
+        flipped.uiMode = (flipped.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+            Configuration.UI_MODE_NIGHT_YES
+        controller.configurationChange(flipped)
+        val after = controller.get()
+        settle(after.window.decorView)
+        assertNonBlank(after, "残量で自動で変わる")
+        assertEquals("設定", toolbar(after).title?.toString())
+    }
+
+    @Test
+    fun recreate_preservesPendingWriteSettingsFlow() {
+        // M-2's concrete harm: recreation during the notification
+        // permission dialog used to drop pendingWriteSettingsRequest,
+        // silently breaking the H-2 serialised flow (「許可する」 →
+        // permission → write-settings screen).
+        shadowOf(RuntimeEnvironment.getApplication())
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val controller = launchController(onboardingDone = false)
+        var activity = controller.get()
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        clickButton(activity, "許可する")
+        controller.recreate()
+        activity = controller.get()
+        settle(activity.window.decorView)
+        activity.onRequestPermissionsResult(
+            MainActivity.NOTIFICATION_PERMISSION_REQUEST,
+            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull("write-settings screen must follow the permission result", started)
+        assertEquals(Settings.ACTION_MANAGE_WRITE_SETTINGS, started!!.action)
+    }
+
+    @Test
+    fun landingIntent_opensStatusScreen() {
+        seedPrefs(onboardingDone = true)
+        val intent = Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_LANDING, 3)
+        val activity = Robolectric.buildActivity(MainActivity::class.java, intent).setup().get()
+        settle(activity.window.decorView)
+        assertNonBlank(activity, "節電の貯金", "バッジ")
+        assertEquals("ステータス", toolbar(activity).title?.toString())
+    }
+
+    @Test
+    fun newIntent_switchesToLandingScreen() {
+        val controller = launchController(onboardingDone = true)
+        val toSettings = Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_LANDING, 1)
+        controller.newIntent(toSettings)
+        var activity = controller.get()
+        settle(activity.window.decorView)
+        assertNonBlank(activity, "残量で自動で変わる")
+        // A plain intent (the widget tap carries no extra) lands home.
+        controller.newIntent(Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java))
+        activity = controller.get()
         settle(activity.window.decorView)
         assertNonBlank(activity, "残量", "数値を見る")
+    }
+
+    @Test
+    fun scrollPosition_survivesScreenSwitch() {
+        val activity = launch(onboardingDone = true)
+        selectTab(activity, R.id.nav_tips)
+        val scroll = contentScroll(activity)
+        scroll.scrollTo(0, 400)
+        settle(activity.window.decorView)
+        assertEquals("tips must actually scroll for this test", 400, scroll.scrollY)
+        selectTab(activity, R.id.nav_home)
+        selectTab(activity, R.id.nav_tips)
+        assertEquals(
+            "tips scroll must be restored after a round trip (L-1)",
+            400, contentScroll(activity).scrollY,
+        )
+    }
+
+    @Test
+    fun guideSheet_primaryLeadsToDestination() {
+        val activity = launch(onboardingDone = true)
+        val root = activity.window.decorView
+        val head = allViews(root).firstOrNull { it.tag == "home:checklist:false" }
+        assertTrue("checklist head not found", head != null)
+        head!!.performClick()
+        settle(root)
+        val row = allViews(root).firstOrNull { it.tag == SavingChecklist.Item.AUTO_SAVING }
+        assertTrue("auto-saving row not found", row != null)
+        row!!.performClick()
+        settle(root)
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("guide sheet must open", dialog != null && dialog!!.isShowing)
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        settle(root)
+        // The destination depends on the row's judged status on
+        // this device image: the permission flow (write-settings
+        // intent) when the grant is missing, the settings screen
+        // otherwise. Either is the sheet's documented destination;
+        // what this pins is that the primary button LEAVES the
+        // sheet towards it (T-7).
+        val started = shadowOf(activity).nextStartedActivity
+        val onSettings = texts(root).any { it.contains("残量で自動で変わる") }
+        assertTrue(
+            "sheet primary must lead to its destination",
+            started?.action == Settings.ACTION_MANAGE_WRITE_SETTINGS || onSettings,
+        )
+    }
+
+    @Test
+    fun customLevelDialog_survivesRecreateWithValue() {
+        shadowOf(RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val controller = launchController(onboardingDone = true)
+        var activity = controller.get()
+        openSettings(activity)
+        val chip = allViews(activity.window.decorView)
+            .firstOrNull { (it as? TextView)?.text?.toString() == "＋ 自分で決める" }
+        assertTrue("custom level chip not found", chip != null)
+        chip!!.performClick()
+        settle(activity.window.decorView)
+        var dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("custom level dialog must open", dialog != null && dialog!!.isShowing)
+        val slider = allViews(dialog!!.window!!.decorView).filterIsInstance<Slider>().first()
+        slider.value = 55f
+        controller.recreate()
+        activity = controller.get()
+        settle(activity.window.decorView)
+        dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(
+            "custom level dialog must be re-shown after recreation (L-3)",
+            dialog != null && dialog!!.isShowing,
+        )
+        val restored = allViews(dialog!!.window!!.decorView).filterIsInstance<Slider>().first()
+        assertTrue(
+            "slider value must survive recreation",
+            kotlin.math.abs(restored.value - 55f) < 0.01f,
+        )
     }
 
     @Test

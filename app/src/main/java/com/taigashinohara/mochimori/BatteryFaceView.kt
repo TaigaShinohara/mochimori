@@ -323,6 +323,12 @@ class BatteryFaceView @JvmOverloads constructor(
     private var enterT = 1f
     private var enterAnimator: ValueAnimator? = null
     private var hasEntered = false
+    /** Set by the host when this instance replaces a face whose
+     *  entrance already played in the same activity (transition
+     *  review M-4): the screen is rebuilt on every navigation, and
+     *  the entrance crossfade is a first-arrival gesture, not a
+     *  per-rebuild one. */
+    var entranceAlreadyPlayed: Boolean = false
 
     // ---- Haptics state (v0.3.5): phase tracking for pulse timing. ----
     private var lastPhase = 0f
@@ -916,7 +922,7 @@ class BatteryFaceView @JvmOverloads constructor(
         registerSensor()
         if (!hasEntered) {
             hasEntered = true
-            if (!motionReduced()) {
+            if (!motionReduced() && !entranceAlreadyPlayed) {
                 // Gentle entrance: fade + slight scale (M3 short/medium, emphasized).
                 enterT = 0f
                 enterAnimator?.cancel()
