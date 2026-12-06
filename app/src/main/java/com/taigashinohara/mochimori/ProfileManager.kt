@@ -39,7 +39,7 @@ object ProfileManager {
     @Synchronized
     fun changedOriginals(context: Context): Map<String, Int> {
         val s = session(context)
-        return if (s.status() == Status.ACTIVE) s.originals().toMap() else emptyMap()
+        return if (s.status() == Status.ACTIVE) s.originalsBySystemKey() else emptyMap()
     }
 
     fun reconcile(context: Context, snap: BatterySnapshot) {
@@ -103,9 +103,15 @@ object ProfileManager {
 
         private fun phase() = journal.getString("phase", null)?.let(Phase::valueOf)
 
-        fun originals() = Setting.entries.mapNotNull { setting ->
+        private fun originals() = Setting.entries.mapNotNull { setting ->
             if (journal.contains(setting.key)) setting to journal.getInt(setting.key, 0) else null
         }
+
+        /** The recorded originals keyed by their Settings.System
+         *  key instead of the private Setting enum (v0.4.7): the
+         *  form the savings estimate consumes. */
+        fun originalsBySystemKey(): Map<String, Int> =
+            originals().associate { (setting, value) -> setting.key to value }
 
         private fun record(phase: Phase, originals: List<Pair<Setting, Int>>): Boolean {
             val edit = journal.edit().clear().putString("phase", phase.name)
