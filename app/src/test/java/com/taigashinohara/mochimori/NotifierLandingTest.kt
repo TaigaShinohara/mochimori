@@ -31,7 +31,7 @@ class NotifierLandingTest {
         val nm = app.getSystemService(NotificationManager::class.java)
         val all = shadowOf(nm).allNotifications
         assertEquals("exactly one notification", 1, all.size)
-        val pi = all[0].notification.contentIntent
+        val pi = all[0].contentIntent
         assertNotNull("the notification must carry a tap intent", pi)
         return shadowOf(pi!!).savedIntent
     }

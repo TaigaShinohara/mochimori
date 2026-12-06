@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Pre-delivery UI verification on the JVM (docs/UI_VERIFICATION.md).
@@ -128,6 +128,31 @@ class MainActivityScreenTest {
 
     private fun contentScroll(activity: MainActivity): ScrollView =
         allViews(activity.window.decorView).filterIsInstance<ScrollView>().first()
+
+    /**
+     * The currently shown app dialog. The app's dialogs are
+     * Material (AppCompat) dialogs, which ShadowAlertDialog does
+     * not track; ShadowDialog sees the underlying android.app.Dialog
+     * (AppCompatDialog) instead.
+     */
+    private fun latestDialog(): android.app.Dialog? = ShadowDialog.getLatestDialog()
+
+    private fun latestDialogDecor(): View {
+        val dialog = latestDialog()
+        assertTrue("a dialog must be showing", dialog != null && dialog!!.isShowing)
+        return dialog!!.window!!.decorView
+    }
+
+    /** Click a dialog's action button: the labelled button that
+     *  is not the cancel button 「やめる」 (the dialog decor also
+     *  holds an unlabelled button, which is not it). */
+    private fun clickDialogAction(decor: View) {
+        val buttons = allViews(decor).filterIsInstance<Button>()
+            .filter { it.text.isNotBlank() }
+        val action = buttons.firstOrNull { it.text.toString() != "やめる" } ?: buttons.firstOrNull()
+        assertTrue("dialog action button not found (buttons: ${buttons.map { it.text }})", action != null)
+        action!!.performClick()
+    }
 
     private fun allViews(root: View, out: MutableList<View> = mutableListOf()): List<View> {
         out.add(root)
@@ -326,7 +351,7 @@ class MainActivityScreenTest {
     fun deviceBack_onHomeFinishes() {
         val activity = launch(onboardingDone = true)
         activity.onBackPressedDispatcher.onBackPressed()
-        assertTrue("back on a tab screen keeps the system default (finish)", shadowOf(activity).isFinishing)
+        assertTrue("back on a tab screen keeps the system default (finish)", activity.isFinishing)
     }
 
     @Test
@@ -392,6 +417,7 @@ class MainActivityScreenTest {
         flipped.uiMode = (flipped.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
             Configuration.UI_MODE_NIGHT_YES
         controller.configurationChange(flipped)
+        controller.visible()
         val after = controller.get()
         settle(after.window.decorView)
         assertNonBlank(after, "残量で自動で変わる")
@@ -479,9 +505,7 @@ class MainActivityScreenTest {
         assertTrue("auto-saving row not found", row != null)
         row!!.performClick()
         settle(root)
-        val dialog = ShadowAlertDialog.getLatestAlertDialog()
-        assertTrue("guide sheet must open", dialog != null && dialog!!.isShowing)
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        clickDialogAction(latestDialogDecor())
         settle(root)
         // The destination depends on the row's judged status on
         // this device image: the permission flow (write-settings
@@ -509,19 +533,15 @@ class MainActivityScreenTest {
         assertTrue("custom level chip not found", chip != null)
         chip!!.performClick()
         settle(activity.window.decorView)
-        var dialog = ShadowAlertDialog.getLatestAlertDialog()
-        assertTrue("custom level dialog must open", dialog != null && dialog!!.isShowing)
-        val slider = allViews(dialog!!.window!!.decorView).filterIsInstance<Slider>().first()
+        val slider = allViews(latestDialogDecor()).filterIsInstance<Slider>().first()
         slider.value = 55f
         controller.recreate()
         activity = controller.get()
         settle(activity.window.decorView)
-        dialog = ShadowAlertDialog.getLatestAlertDialog()
-        assertTrue(
-            "custom level dialog must be re-shown after recreation (L-3)",
-            dialog != null && dialog!!.isShowing,
-        )
-        val restored = allViews(dialog!!.window!!.decorView).filterIsInstance<Slider>().first()
+        // latestDialogDecor asserts a dialog is showing again; the
+        // destroyed instance's dialog is dismissed by the recreate,
+        // so a showing one can only be the re-shown dialog (L-3).
+        val restored = allViews(latestDialogDecor()).filterIsInstance<Slider>().first()
         assertTrue(
             "slider value must survive recreation",
             kotlin.math.abs(restored.value - 55f) < 0.01f,
