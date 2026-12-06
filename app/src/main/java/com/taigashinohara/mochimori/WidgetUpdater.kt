@@ -9,7 +9,6 @@ import android.view.View
 import android.widget.RemoteViews
 import java.text.DateFormat
 import java.util.Date
-import androidx.core.content.ContextCompat
 
 /**
  * Builds and pushes the home-screen widget's RemoteViews (v0.3.12).
@@ -19,6 +18,12 @@ import androidx.core.content.ContextCompat
  * Bitmap from [WidgetFaceRenderer]. Since v0.3.27 the still also
  * carries the checklist heat scene (HeatScene over the shared
  * ChecklistReader reads), judged the same way as the home screen.
+ *
+ * Since v0.4.10 the widget shows no state words at all: the face and
+ * the level percent carry the state, matching the home screen, which
+ * dropped its state title row in v0.4.9 (owner's decision, audit
+ * NOISE_REVIEW_v0.4.8 §5 item 1). The state survives only in the
+ * content description, so screen readers still hear it.
  *
  * Update timing (honest limits, also in DESIGN.md §9):
  *  - the system's widget schedule: every 30 min (updatePeriodMillis —
@@ -68,23 +73,12 @@ object WidgetUpdater {
         // updater already feeds the judge.
         val normalEntries = SavingChecklist.evaluateNormal(checklistInput)
         val scene = HeatScene.of(normalEntries, charging = snap.charging)
-        val labelColorRes = when (result.state) {
-            BatteryJudge.State.SAVING, BatteryJudge.State.CHARGING -> R.color.mochi_state_cool
-            BatteryJudge.State.EMERGENCY -> R.color.m3_error
-            BatteryJudge.State.UNKNOWN -> R.color.m3_onSurfaceVariant
-            BatteryJudge.State.NOT_SAVING -> R.color.mochi_warning
-        }
-        val labelText = compactLabel(result)
-        val spokenStatus = if (snap.isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
-            "発熱・${result.title}"
-        } else result.title
+        val spokenStatus = spokenStatusText(result, snap.isHot)
         val views = RemoteViews(context.packageName, R.layout.widget_mochi)
         views.setImageViewBitmap(
             R.id.widget_face,
             WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene),
         )
-        views.setTextViewText(R.id.widget_label, labelText)
-        views.setTextColor(R.id.widget_label, ContextCompat.getColor(context, labelColorRes))
         views.setTextViewText(
             R.id.widget_percent,
             if (snap.levelKnown) "${snap.levelPercent}%" else "--%",
@@ -108,19 +102,16 @@ object WidgetUpdater {
     }
 
     /**
-     * The widget's one-word label. It follows the judge's title —
-     * which already folds heat in with the same priority as the
-     * home screen — with only the widget's compact synonyms for
-     * the two longest titles. Heat used to override everything
-     * here, so a charging-and-hot battery read 「発熱」 on the
-     * widget while the home screen's main label said 「充電中」
-     * (audit L-4; DESIGN §9 requires the label to match home).
-     * The spoken status still names the heat beside the title,
-     * mirroring the home screen's auxiliary heat line.
+     * The spoken status for the widget's content description — the
+     * only place state words remain on the widget (v0.4.10). It
+     * follows the judge's title, and names the heat beside the
+     * title when the battery is hot but heat is not itself the
+     * verdict, mirroring the home screen's auxiliary heat line.
+     * (The visible label this replaces had the same priority rule;
+     * audit L-4.)
      */
-    internal fun compactLabel(result: BatteryJudge.Result): String = when {
-        result.state == BatteryJudge.State.EMERGENCY -> "低残量"
-        result.profileActive -> "節電中"
-        else -> result.title
-    }
+    internal fun spokenStatusText(result: BatteryJudge.Result, isHot: Boolean): String =
+        if (isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
+            "発熱・${result.title}"
+        } else result.title
 }
