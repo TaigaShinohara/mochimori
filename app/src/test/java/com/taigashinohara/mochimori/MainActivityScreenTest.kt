@@ -274,16 +274,18 @@ class MainActivityScreenTest {
         configuration.fontScale = 2f
         val largeTextContext = context.createConfigurationContext(configuration)
         val widget = android.view.LayoutInflater.from(largeTextContext).inflate(R.layout.widget_mochi, null)
-        val title = widget.findViewById<TextView>(R.id.widget_label).apply {
-            val normal = BatteryJudge.judge(BatteryJudge.Input(100, 28f, 77, autoSavingEnabled = true))
-            text = WidgetUpdater.compactLabel(normal)
-        }
+        // Since v0.4.10 the widget has no state label: the only
+        // texts are the percent and the updated line.
         val percent = widget.findViewById<TextView>(R.id.widget_percent).apply { text = "100%" }
+        val updated = widget.findViewById<TextView>(R.id.widget_updated).apply {
+            visibility = View.VISIBLE
+            text = "12:34 更新"
+        }
         val size = (110 * largeTextContext.resources.displayMetrics.density).toInt()
         val spec = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
         widget.measure(spec, spec)
         widget.layout(0, 0, size, size)
-        for (value in listOf(title, percent)) {
+        for (value in listOf(percent, updated)) {
             assertTrue(value.width > 0 && value.height > 0)
             assertTrue("${value.text} ends at ${value.bottom}px in a ${size}px widget", value.bottom <= size)
             val layout = value.layout

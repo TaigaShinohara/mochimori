@@ -4,10 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Audit test gap T-5: the widget's label choice
- * (WidgetUpdater.compactLabel) had no tests — including the
- * charging + heat priority that audit L-4 found diverging from
- * the home screen.
+ * Audit test gap T-5: the widget's state wording had no tests —
+ * including the charging + heat priority that audit L-4 found
+ * diverging from the home screen.
+ *
+ * Since v0.4.10 the widget shows no state words at all (owner's
+ * decision, NOISE_REVIEW_v0.4.8 §5 item 1): the face and the level
+ * percent carry the state, and the state survives only in the
+ * content description via [WidgetUpdater.spokenStatusText]. These
+ * tests pin that spoken text — the L-4 priority (heat is named
+ * beside the title, never instead of it) still applies there.
  */
 class WidgetUpdaterTest {
 
@@ -27,38 +33,43 @@ class WidgetUpdaterTest {
         ),
     )
 
-    @Test fun chargingAndHot_labelIsCharging_likeHome() {
-        // Home's main label is 充電中 here; the heat is an auxiliary
-        // line. The widget must not contradict it with 発熱 (L-4).
+    @Test fun chargingAndHot_spokenNamesHeatBesideCharging_likeHome() {
+        // Home's main label is 充電中 here; the heat is auxiliary.
+        // The spoken status must not contradict it with 発熱 alone
+        // (L-4) — it names the heat beside the title.
         val result = judge(level = 50, tempC = 42f, charging = true)
         assertEquals(BatteryJudge.State.CHARGING, result.state)
-        assertEquals("充電中", WidgetUpdater.compactLabel(result))
+        assertEquals("発熱・充電中", WidgetUpdater.spokenStatusText(result, isHot = true))
     }
 
-    @Test fun hotWhileDischarging_labelIsHeat() {
+    @Test fun hotVerdict_spokenIsTheTitleWithoutDuplication() {
+        // When heat IS the verdict, the title already says 発熱 —
+        // the spoken text must not repeat it as 「発熱・発熱」.
         val result = judge(level = 80, tempC = 42f)
         assertEquals(BatteryJudge.FixKind.HEAT, result.fixKind)
-        assertEquals("発熱", WidgetUpdater.compactLabel(result))
+        assertEquals("発熱", WidgetUpdater.spokenStatusText(result, isHot = true))
     }
 
-    @Test fun emergency_labelIsLowLevel() {
+    @Test fun notHot_spokenFollowsTheJudgeTitle() {
+        val result = judge(level = 80)
+        assertEquals("見守り中", WidgetUpdater.spokenStatusText(result, isHot = false))
+    }
+
+    @Test fun emergency_spokenFollowsTheJudgeTitle() {
+        // The old visible label shortened this to 「低残量」; the
+        // spoken text uses the judge's title as-is.
         val result = judge(level = 10)
         assertEquals(BatteryJudge.State.EMERGENCY, result.state)
-        assertEquals("低残量", WidgetUpdater.compactLabel(result))
+        assertEquals(result.title, WidgetUpdater.spokenStatusText(result, isHot = false))
     }
 
-    @Test fun profileActive_labelIsSaving() {
+    @Test fun profileActive_spokenFollowsTheJudgeTitle() {
         val result = judge(level = 20, profileStatus = ProfileManager.Status.ACTIVE)
-        assertEquals("節電中", WidgetUpdater.compactLabel(result))
+        assertEquals(result.title, WidgetUpdater.spokenStatusText(result, isHot = false))
     }
 
-    @Test fun plainSaving_labelFollowsTheJudgeTitle() {
-        val result = judge(level = 80)
-        assertEquals("見守り中", WidgetUpdater.compactLabel(result))
-    }
-
-    @Test fun restorePending_labelFollowsTheJudgeTitle() {
+    @Test fun restorePending_spokenFollowsTheJudgeTitle() {
         val result = judge(level = 50, profileStatus = ProfileManager.Status.RESTORE_PENDING)
-        assertEquals("復元待ち", WidgetUpdater.compactLabel(result))
+        assertEquals("復元待ち", WidgetUpdater.spokenStatusText(result, isHot = false))
     }
 }
