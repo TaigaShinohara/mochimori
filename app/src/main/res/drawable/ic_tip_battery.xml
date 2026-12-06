@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original geometric icon for the tips feed (v0.4.7): a battery
+     outline charged to about two thirds. Drawn for this app; no
+     third-party path data. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M3,7h15a1,1 0 0,1 1,1v8a1,1 0 0,1 -1,1H3a1,1 0 0,1 -1,-1V8a1,1 0 0,1 1,-1zM4,9v6h13V9H4zM20.5,10H22v4h-1.5v-4z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M4,9h8v6H4z" />
+</vector>

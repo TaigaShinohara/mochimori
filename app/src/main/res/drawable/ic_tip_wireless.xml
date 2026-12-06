@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original icon for the tips feed (v0.4.7): radiating wireless
+     arcs over a dot. Drawn for this app; no third-party path data. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M12,16.2a1.9,1.9 0 1,0 0.01,0zM12,16.2a1.9,1.9 0 1,1 -0.01,0z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M8.6,13.4a4.8,4.8 0 0,1 6.8,0" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M5.9,10.7a8.6,8.6 0 0,1 12.2,0" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M3.2,8a12.4,12.4 0 0,1 17.6,0" />
+</vector>

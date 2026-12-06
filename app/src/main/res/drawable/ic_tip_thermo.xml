@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original geometric icon for the tips feed (v0.4.7): a
+     thermometer silhouette. Drawn for this app; no third-party
+     path data. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M10,4a2,2 0 0,1 4,0v9.1a4.9,4.9 0 1,1 -4,0V4z" />
+</vector>

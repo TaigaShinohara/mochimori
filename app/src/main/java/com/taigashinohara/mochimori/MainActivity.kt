@@ -300,6 +300,18 @@ import kotlin.math.roundToLong
  * notification's body is sent only when it differs from the
  * title, and the remaining-time lines drop their doubled
  * （目安） — the 約 already carries it.
+ * v0.4.7: two additions at the user's request (DESIGN §24).
+ * (1) The savings game: the numbers fold gains a 「節電の貯金
+ * （推定）」 group — the cumulative ESTIMATED savings and its yen
+ * equivalent (unit price named), the level with a progress bar
+ * and the distance to the next, the counting start date, and a
+ * badge shelf dialog. The estimate's model and its
+ * two-confirmation accrual live in SavingsMath / SavingsTracker;
+ * nothing here measures, or claims to measure, real savings.
+ * (2) The tips tab becomes a feed: one card per tip, the group
+ * as a tag, an icon per card on its group's coloured disc. The
+ * v0.3.22 texts are carried verbatim; only the presentation
+ * moved. The home default state and the tab name are unchanged.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -1132,6 +1144,62 @@ class MainActivity : AppCompatActivity() {
             // the lines need more room than is left. The default
             // (closed) state never scrolls; that is what the user's
             // instruction governs.
+            // The savings ledger (v0.4.7, DESIGN §24): the game's
+            // home. The total is an ESTIMATE from the documented
+            // model in SavingsMath — never a measurement — and the
+            // group heading, the total line and the money line all
+            // carry that on their face: 推定 in the heading and the
+            // total, the unit price named next to the yen figure.
+            // Counting started with this version (the past cannot
+            // be reconstructed), and the start date is printed so
+            // the total's scope is visible. The group lives inside
+            // this fold, so the home default state (face, level,
+            // verdict) is untouched.
+            val savings = SavingsTracker.state(this)
+            val savingsLevel = SavingsMath.levelFor(savings.totalWh)
+            lowerCol.addView(foldHeading("節電の貯金（推定）"))
+            lowerCol.addView(label(
+                "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
+                taBodySmall, literalColor = colorOnSurfaceVariant,
+            ))
+            lowerCol.addView(label(
+                "お金にすると ${SavingsMath.formatYen(savings.totalWh)}" +
+                    "（${SavingsMath.YEN_PER_KWH}円/kWhで計算）",
+                taBodySmall, literalColor = colorOnSurfaceVariant,
+            ))
+            lowerCol.addView(label(
+                "Lv${savingsLevel.level} ${savingsLevel.name}",
+                taBodySmall, literalColor = colorOnSurfaceVariant,
+            ))
+            val savingsBar = com.google.android.material.progressindicator
+                .LinearProgressIndicator(this).apply {
+                    progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
+                    trackCornerRadius = dp(4)
+                }
+            val savingsBarLp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            savingsBarLp.topMargin = dp(4)
+            savingsBarLp.leftMargin = dp(24)
+            savingsBarLp.rightMargin = dp(24)
+            lowerCol.addView(savingsBar, savingsBarLp)
+            val savingsRemaining = SavingsMath.remainingToNextWh(savings.totalWh)
+            lowerCol.addView(label(
+                if (savingsRemaining != null) {
+                    "次のレベルまで あと約${SavingsMath.formatWh(savingsRemaining)}"
+                } else {
+                    "いちばん上のレベルです"
+                },
+                taBodySmall, literalColor = colorOnSurfaceVariant,
+            ))
+            if (savings.trackingSinceMs > 0L) {
+                lowerCol.addView(label(
+                    "${monthDayText(savings.trackingSinceMs)}から計測",
+                    taBodySmall, literalColor = colorOnSurfaceVariant,
+                ))
+            }
+            lowerCol.addView(textButton("バッジを見る") { showBadgesDialog() }
+                .apply { tag = "home:badges" })
             // Measured whole-device usage over the last 24 hours
             // (v0.4.5, audit M-2's minimal form): a sum of the
             // recorded history's discharging drops, labelled as
@@ -1195,6 +1263,118 @@ class MainActivity : AppCompatActivity() {
             isFillViewport = true
             addView(col)
         }
+    }
+
+    /** 「M月d日」 for the ledger's dates (counting start, badge days). */
+    private fun monthDayText(ms: Long): String =
+        java.text.SimpleDateFormat("M月d日", java.util.Locale.JAPAN)
+            .format(java.util.Date(ms))
+
+    /** Medal colour per level: the theme's role colours in turn,
+     *  so the ladder reads colourful without leaving the palette. */
+    private fun badgeColor(level: Int): Int {
+        val attrs = listOf(
+            com.google.android.material.R.attr.colorPrimary,
+            R.attr.colorMochiStateCool,
+            com.google.android.material.R.attr.colorSecondary,
+            com.google.android.material.R.attr.colorTertiary,
+            R.attr.colorMochiWarning,
+            com.google.android.material.R.attr.colorError,
+        )
+        return themeColor(attrs[(level - 1) % attrs.size])
+    }
+
+    /**
+     * The badge shelf (v0.4.7): every level's badge in one quiet
+     * dialog — earned ones wear their medal colour and the day
+     * they were reached, unearned ones sit in the surface-variant
+     * tone with the distance left to go. Same dialog manner as the
+     * checklist explanation sheet: it exists only while open, and
+     * the fold keeps just the summary.
+     */
+    private fun showBadgesDialog() {
+        val savings = SavingsTracker.state(this)
+        val dates = SavingsTracker.badgeDates(this)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        SavingsMath.LEVELS.forEach { def ->
+            list.addView(
+                badgeRow(
+                    def,
+                    earned = SavingsMath.isEarned(def, savings.totalWh),
+                    earnedDateMs = dates[def.level],
+                    totalWh = savings.totalWh,
+                ),
+            )
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("バッジ")
+            .setView(ScrollView(this).apply { addView(list) })
+            .setPositiveButton("閉じる", null)
+            .show()
+    }
+
+    private fun badgeRow(
+        def: SavingsMath.LevelDef,
+        earned: Boolean,
+        earnedDateMs: Long?,
+        totalWh: Double,
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val medal = TextView(this).apply {
+            text = "${def.level}"
+            gravity = Gravity.CENTER
+            setTextAppearance(taTitleMedium)
+            setTypeface(typeface, Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(
+                    if (earned) {
+                        badgeColor(def.level)
+                    } else {
+                        themeColor(com.google.android.material.R.attr.colorSurfaceVariant)
+                    },
+                )
+            }
+            setTextColor(
+                if (earned) Color.WHITE else colorOnSurfaceVariant,
+            )
+        }
+        row.addView(medal, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, 0, 0)
+        }
+        texts.addView(
+            label(
+                "Lv${def.level} ${def.name}", taTitleSmall,
+                literalColor = if (earned) colorOnSurface else colorOnSurfaceVariant,
+                center = false,
+            ).apply { setPadding(0, 0, 0, 0) },
+        )
+        val sub = when {
+            earned && earnedDateMs != null -> "${monthDayText(earnedDateMs)}に獲得"
+            earned -> "獲得済み"
+            else -> "あと約${SavingsMath.formatWh(def.thresholdWh - totalWh)}で獲得"
+        }
+        texts.addView(
+            label(sub, taBodySmall, literalColor = colorOnSurfaceVariant, center = false)
+                .apply { setPadding(0, dp(2), 0, 0) },
+        )
+        row.addView(
+            texts,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.contentDescription =
+            "レベル${def.level}、${def.name}、" +
+                if (earned) "獲得済み" else "あと約${SavingsMath.formatWh(def.thresholdWh - totalWh)}で獲得"
+        return row
     }
 
     private fun restoreAction(): View = textButton("元の画面設定を復元") {
@@ -2058,23 +2238,41 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------- Tips (v0.3.22) ----------
-
-    private data class TipUi(val title: String, val body: String)
+    // ---------- Tips (v0.3.22; feed form since v0.4.7) ----------
 
     /**
-     * The tips screen (third tab, コツ; v0.3.22, user request):
-     * reading material about charging, built from the same parts
-     * as the rules stages — a page title, group headings, and one
-     * standard card per group holding title/body rows divided by
-     * hairlines. Nothing here operates the device: no settings
-     * links, no switches. The phone-to-phone procedures are spelled
-     * out in the body text itself.
+     * One tip in the feed: its group rides on the card as a tag
+     * (the v0.3.22 group headings became per-card tags in the
+     * v0.4.7 feed), and each card carries its own icon on a
+     * group-coloured disc — the variation that makes the feed fun
+     * to scroll, kept inside the theme's container roles and the
+     * app's one solid state colour.
+     */
+    private data class TipUi(
+        val title: String,
+        val body: String,
+        val group: String,
+        val iconRes: Int,
+        val discAttr: Int,
+        val onDiscAttr: Int,
+    )
+
+    /**
+     * The tips screen (third tab, コツ; v0.3.22, user request;
+     * feed form since v0.4.7, user request: 「museのフィードみたい
+     * に、スクロールしながらたのしく見れるように」): one card per
+     * tip, flowing down one scrolling column. Nothing here
+     * operates the device: no settings links, no switches. The
+     * phone-to-phone procedures are spelled out in the body text
+     * itself.
      *
      * Content discipline: only well-established facts, phrased at
      * the strength the platform documentation supports. Anything
      * model-dependent (wireless reverse charging above all) says
      * so in its own text instead of promising it works everywhere.
+     * The v0.4.7 feed carries the v0.3.22 texts VERBATIM — titles,
+     * bodies and their order are unchanged; only the presentation
+     * (one card per tip, group as a tag, an icon per card) moved.
      */
     private fun buildTips(): View {
         val col = LinearLayout(this).apply {
@@ -2084,85 +2282,122 @@ class MainActivity : AppCompatActivity() {
         col.addView(label("充電のコツ", taTitleLarge, literalColor = colorOnSurface, center = false))
         // v0.3.24 (noise audit): no intro line — it only restated
         // the title and the group headings below it.
-        val groups: List<Pair<String, List<TipUi>>> = listOf(
-            "スマホから給電する" to listOf(
-                TipUi(
-                    "スマホ同士をケーブルでつなぐ",
-                    "対応する2台をUSB-Cケーブルでつなぎます。給電側のUSB設定に「接続先のデバイスを充電」があればオンにします。" +
-                        "項目が表示されないときは機種の説明書を確認し、電池アイコンでどちらが充電されているか確認してください。",
-                ),
-                TipUi(
-                    "ワイヤレスで分け合う（逆充電）",
-                    "対応機種では、背面に置くだけでイヤホンや他のスマホを充電できます。" +
-                        "Pixel では「バッテリーシェア」という名前で、設定のバッテリーからONにします。" +
-                        "対応していない機種では使えません。充電はゆっくりで、位置がずれると止まります。",
-                ),
-                TipUi(
-                    "車・パソコン・タブレットからも",
-                    "車の USB ポートやノートパソコン、タブレットの USB-C からも給電できます。" +
-                        "コンセントの充電器よりゆっくりですが、充電器がない時の助けになります。",
-                ),
+        val primaryPair =
+            com.google.android.material.R.attr.colorPrimaryContainer to
+                com.google.android.material.R.attr.colorOnPrimaryContainer
+        val tertiaryPair =
+            com.google.android.material.R.attr.colorTertiaryContainer to
+                com.google.android.material.R.attr.colorOnTertiaryContainer
+        val coolPair = R.attr.colorMochiStateCool to R.attr.colorOnMochiStateCool
+        val tips = listOf(
+            TipUi(
+                "スマホ同士をケーブルでつなぐ",
+                "対応する2台をUSB-Cケーブルでつなぎます。給電側のUSB設定に「接続先のデバイスを充電」があればオンにします。" +
+                    "項目が表示されないときは機種の説明書を確認し、電池アイコンでどちらが充電されているか確認してください。",
+                "スマホから給電する", R.drawable.ic_tip_cable, primaryPair.first, primaryPair.second,
             ),
-            "速く充電する" to listOf(
-                TipUi(
-                    "機内モード・電源OFFが速い",
-                    "通信を止めると充電中の消費が減るぶん、実質的に速くたまります。" +
-                        "急ぐ時は機内モード、使わない時は電源を切って充電すると効果的です。",
-                ),
-                TipUi(
-                    "充電器とケーブルで速さが変わる",
-                    "急速充電は、対応した充電器とケーブルの組み合わせで初めて効きます。" +
-                        "規格の合わない安価なケーブルでは遅くなることがあり、安全のためにも規格品を選んでください。",
-                ),
+            TipUi(
+                "ワイヤレスで分け合う（逆充電）",
+                "対応機種では、背面に置くだけでイヤホンや他のスマホを充電できます。" +
+                    "Pixel では「バッテリーシェア」という名前で、設定のバッテリーからONにします。" +
+                    "対応していない機種では使えません。充電はゆっくりで、位置がずれると止まります。",
+                "スマホから給電する", R.drawable.ic_tip_wireless, primaryPair.first, primaryPair.second,
             ),
-            "電池を長持ちさせる" to listOf(
-                TipUi(
-                    "20〜80%の範囲がやさしい",
-                    "満充電や空に近い状態が長く続くと、電池は劣化しやすくなります。" +
-                        "日常的には残量20〜80%の範囲で使うのが目安です。" +
-                        "機種によっては充電の上限を80%に止める設定もあります。",
-                ),
-                TipUi(
-                    "熱がいちばんの大敵",
-                    "充電しながらのゲームや動画など重い操作は、発熱と劣化のもとです。" +
-                        "急速充電やワイヤレス充電も熱を持ちやすいので、急がない時は通常のケーブル充電が穏やかです。" +
-                        "熱いと感じたら、ケースを外して休ませてください。",
-                ),
-                TipUi(
-                    "100%のままつなぎっぱなしにしない",
-                    "満充電のまま長時間つないでおくのも電池には負担です。" +
-                        "夜間の充電では、アラームに合わせて満充電のタイミングを調整する「最適化充電」（Pixel のアダプティブ充電など）を使うと安心です。",
-                ),
+            TipUi(
+                "車・パソコン・タブレットからも",
+                "車の USB ポートやノートパソコン、タブレットの USB-C からも給電できます。" +
+                    "コンセントの充電器よりゆっくりですが、充電器がない時の助けになります。",
+                "スマホから給電する", R.drawable.ic_tip_car, primaryPair.first, primaryPair.second,
+            ),
+            TipUi(
+                "機内モード・電源OFFが速い",
+                "通信を止めると充電中の消費が減るぶん、実質的に速くたまります。" +
+                    "急ぐ時は機内モード、使わない時は電源を切って充電すると効果的です。",
+                "速く充電する", R.drawable.ic_tip_flight, tertiaryPair.first, tertiaryPair.second,
+            ),
+            TipUi(
+                "充電器とケーブルで速さが変わる",
+                "急速充電は、対応した充電器とケーブルの組み合わせで初めて効きます。" +
+                    "規格の合わない安価なケーブルでは遅くなることがあり、安全のためにも規格品を選んでください。",
+                "速く充電する", R.drawable.ic_tip_bolt, tertiaryPair.first, tertiaryPair.second,
+            ),
+            TipUi(
+                "20〜80%の範囲がやさしい",
+                "満充電や空に近い状態が長く続くと、電池は劣化しやすくなります。" +
+                    "日常的には残量20〜80%の範囲で使うのが目安です。" +
+                    "機種によっては充電の上限を80%に止める設定もあります。",
+                "電池を長持ちさせる", R.drawable.ic_tip_battery, coolPair.first, coolPair.second,
+            ),
+            TipUi(
+                "熱がいちばんの大敵",
+                "充電しながらのゲームや動画など重い操作は、発熱と劣化のもとです。" +
+                    "急速充電やワイヤレス充電も熱を持ちやすいので、急がない時は通常のケーブル充電が穏やかです。" +
+                    "熱いと感じたら、ケースを外して休ませてください。",
+                "電池を長持ちさせる", R.drawable.ic_tip_thermo, coolPair.first, coolPair.second,
+            ),
+            TipUi(
+                "100%のままつなぎっぱなしにしない",
+                "満充電のまま長時間つないでおくのも電池には負担です。" +
+                    "夜間の充電では、アラームに合わせて満充電のタイミングを調整する「最適化充電」（Pixel のアダプティブ充電など）を使うと安心です。",
+                "電池を長持ちさせる", R.drawable.ic_tip_moon, coolPair.first, coolPair.second,
             ),
         )
-        groups.forEach { (heading, tips) ->
-            col.addView(groupHeading(heading))
-            val c = card()
-            val box = cardColumn(c)
-            tips.forEachIndexed { i, tip ->
-                if (i > 0) {
-                    box.addView(
-                        View(this).apply {
-                            setBackgroundColor(
-                                themeColor(com.google.android.material.R.attr.colorOutlineVariant),
-                            )
-                        },
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)),
-                    )
-                }
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(0, dp(12), 0, dp(12))
-                }
-                row.addView(label(tip.title, taTitleMedium, literalColor = colorOnSurface, center = false))
-                val body = label(tip.body, taBodyMedium, literalColor = colorOnSurface, center = false)
-                body.setPadding(0, dp(4), 0, 0)
-                row.addView(body)
-                box.addView(row)
-            }
+        tips.forEach { tip ->
+            val c = tipCard(tip)
             withTopMargin(c, CARD_GAP)
             col.addView(c)
         }
         return ScrollView(this).apply { addView(col) }
+    }
+
+    /**
+     * One feed card (v0.4.7): the shared quiet outlined card, a
+     * head row — the tip's icon on its group's coloured disc, the
+     * group tag over the title — and the body under it. The disc
+     * is the rules stage dot's bigger sibling: colour lives in the
+     * figure, text stays onSurface.
+     */
+    private fun tipCard(tip: TipUi): MaterialCardView {
+        val c = card()
+        val box = cardColumn(c)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val disc = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(themeColor(tip.discAttr))
+            }
+        }
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(tip.iconRes)
+            imageTintList = ColorStateList.valueOf(themeColor(tip.onDiscAttr))
+            contentDescription = null
+        }
+        disc.addView(
+            icon,
+            FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER),
+        )
+        head.addView(disc, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        val tag = label(tip.group, taBodySmall, literalColor = colorSecondary, center = false)
+        tag.setPadding(0, 0, 0, 0)
+        texts.addView(tag)
+        val title = label(tip.title, taTitleMedium, literalColor = colorOnSurface, center = false)
+        title.setPadding(0, dp(2), 0, 0)
+        texts.addView(title)
+        head.addView(
+            texts,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        box.addView(head)
+        val body = label(tip.body, taBodyMedium, literalColor = colorOnSurface, center = false)
+        body.setPadding(0, dp(8), 0, 0)
+        box.addView(body)
+        return c
     }
 }
