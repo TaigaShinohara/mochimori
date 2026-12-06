@@ -68,8 +68,9 @@ object BatteryPace {
      * Total measured drain (percent points) inside the last
      * [windowMs], summed over consecutive discharging sample pairs;
      * charging gains never subtract (v0.4.5, audit M-2's minimal
-     * usage view: whole-device and measured — per-app usage needs
-     * PACKAGE_USAGE_STATS and stays deferred, DESIGN §23.5).
+     * usage view: whole-device and measured. The per-app companion
+     * — foreground time via PACKAGE_USAGE_STATS — arrived in
+     * v0.4.6 as [AppUsage]; DESIGN §23.5).
      *
      * Null when the discharging observation span is shorter than
      * [MIN_SPAN_MS] or the total drain is under 1%: the caller then
