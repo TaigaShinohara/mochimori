@@ -183,6 +183,12 @@ class MainActivityScreenTest {
         val strip = allViews(activity.window.decorView).firstOrNull { it.tag == "home:level" }
         assertTrue("level strip missing on home", strip != null)
         assertTrue("level strip measured 0 high", strip!!.height > 0)
+        // v0.4.9 (noise audit round 2, W2): the standing state title
+        // line （見守り中 etc.) is retired — home must not carry it.
+        assertTrue(
+            "state title line must not be on home",
+            allViews(activity.window.decorView).none { it.tag == "home:status" },
+        )
         capture(activity.window.decorView, "homeScreen_rendersNonBlank")
     }
 
@@ -198,7 +204,7 @@ class MainActivityScreenTest {
     fun statusScreen_rendersNonBlank() {
         val activity = launch(onboardingDone = true)
         openStatus(activity)
-        assertNonBlank(activity, "節電の貯金（推定）", "バッジ", "Lv1 節電みならい")
+        assertNonBlank(activity, "節電の貯金", "バッジ", "節電みならい")
         capture(activity.window.decorView, "statusScreen_rendersNonBlank")
     }
 
@@ -250,7 +256,7 @@ class MainActivityScreenTest {
         // ステータス opens from the level strip and shows the
         // savings picture and the badge shelf.
         openStatus(activity)
-        assertNonBlank(activity, "節電の貯金（推定）", "バッジ")
+        assertNonBlank(activity, "節電の貯金", "バッジ")
         assertEquals("ステータス", toolbar(activity).title?.toString())
         assertEquals(
             "bottom nav must hide on the status screen",
