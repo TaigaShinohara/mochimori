@@ -45,57 +45,67 @@ class BatteryCheckReceiver : BroadcastReceiver() {
             // Keep one sample for the remaining-time estimate.
             BatteryHistory.record(context, snap)
 
-            // 80%: once per charging session. The flag clears when unplugged or
-            // when the level drops below 75%, so the next session notifies again.
-            if (snap.charging && snap.levelPercent >= BatteryJudge.CHARGE_GOOD_PERCENT) {
-                if (prefs.getBoolean("notify_80", true) &&
-                    !delivery.getBoolean("notified_80_session", false) &&
-                    Notifier.notifyCharge80(context, snap.levelPercent)
-                ) {
-                    delivery.edit().putBoolean("notified_80_session", true).apply()
-                }
-            } else if (!snap.charging || snap.levelPercent < 75) {
-                if (delivery.getBoolean("notified_80_session", false)) {
-                    delivery.edit().putBoolean("notified_80_session", false).apply()
-                }
-            }
-            // A blocked notification remains due if the condition persists.
-            val levelThresholds = prefs.getStringSet(PREF_LEVEL_ALERT_VALUES, emptySet())
-                .orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
-            val firedBefore = delivery.getStringSet(PREF_LEVEL_ALERT_FIRED, emptySet())
-                .orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
-            val decision = LevelAlerts.evaluate(
-                levelThresholds, firedBefore, snap.levelPercent, snap.charging,
+            // Every send / no-send decision lives in the pure
+            // AlertDecisions (v0.4.5, audit T-1); this method only
+            // performs the sends and persists the outcomes —
+            // including the rollbacks for sends that did not go out,
+            // so a blocked notification stays due while its
+            // condition persists.
+            val state = AlertDecisions.State(
+                notified80Session = delivery.getBoolean("notified_80_session", false),
+                levelFired = delivery.getStringSet(PREF_LEVEL_ALERT_FIRED, emptySet())
+                    .orEmpty().mapNotNull { it.toIntOrNull() }.toSet(),
+                lastHeatNotifyMs = delivery.getLong("last_heat_notify_ms", 0L),
             )
-            val notSent = decision.toNotify.filterNot { threshold ->
+            val now = System.currentTimeMillis()
+            val plan = AlertDecisions.plan(
+                AlertDecisions.Input(
+                    levelPercent = snap.levelPercent,
+                    charging = snap.charging,
+                    tempC = snap.tempC,
+                    tempKnown = snap.tempKnown,
+                    notify80Enabled = prefs.getBoolean("notify_80", true),
+                    notifyHeatEnabled = prefs.getBoolean("notify_heat", true),
+                    levelThresholds = prefs.getStringSet(PREF_LEVEL_ALERT_VALUES, emptySet())
+                        .orEmpty().mapNotNull { it.toIntOrNull() }.toSet(),
+                    nowMs = now,
+                    state = state,
+                ),
+            )
+            if (plan.clear80Session) {
+                delivery.edit().putBoolean("notified_80_session", false).apply()
+            }
+            if (plan.notify80 && Notifier.notifyCharge80(context, snap.levelPercent)) {
+                delivery.edit().putBoolean("notified_80_session", true).apply()
+            }
+            val notSent = plan.level.toNotify.filterNot { threshold ->
                 Notifier.notifyLevel(context, threshold, snap.levelPercent)
             }.toSet()
-            val fired = decision.firedAfter - notSent
-            if (fired != firedBefore) {
+            val fired = plan.level.firedAfter - notSent
+            if (fired != state.levelFired) {
                 delivery.edit()
                     .putStringSet(PREF_LEVEL_ALERT_FIRED, fired.map { it.toString() }.toSet())
                     .apply()
             }
-            // Heat: at most once per hour.
-            if (snap.tempKnown && snap.tempC >= BatteryJudge.HOT_TEMP_C &&
-                prefs.getBoolean("notify_heat", true)
-            ) {
-                val last = delivery.getLong("last_heat_notify_ms", 0L)
-                val now = System.currentTimeMillis()
-                if ((now < last || now - last >= 60 * 60 * 1000L) &&
-                    Notifier.notifyHeat(context, snap.tempC)
-                ) {
-                    delivery.edit().putLong("last_heat_notify_ms", now).apply()
-                }
+            if (plan.notifyHeat && Notifier.notifyHeat(context, snap.tempC)) {
+                delivery.edit().putLong("last_heat_notify_ms", now).apply()
             }
         }
 
         fun schedule(context: Context) {
             val am = context.getSystemService(AlarmManager::class.java) ?: return
             val intent = Intent(context, BatteryCheckReceiver::class.java).setAction(ACTION_CHECK)
-            val flags = PendingIntent.FLAG_IMMUTABLE
-            if (PendingIntent.getBroadcast(context, 0, intent, flags or PendingIntent.FLAG_NO_CREATE) != null) return
-            val pi = PendingIntent.getBroadcast(context, 0, intent, flags)
+            val pi = PendingIntent.getBroadcast(
+                context, 0, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            // Always (re)register (audit L-5): the old existence
+            // check trusted the PendingIntent alone, so an alarm
+            // lost in an app update could never come back while its
+            // intent survived. setInexactRepeating with an equal
+            // PendingIntent replaces the existing alarm, and the
+            // interval is inexact anyway, so resetting its phase
+            // costs nothing.
             am.setInexactRepeating(
                 AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 SystemClock.elapsedRealtime() + INTERVAL_MS,

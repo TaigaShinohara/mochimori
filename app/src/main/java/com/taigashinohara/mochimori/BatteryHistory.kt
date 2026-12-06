@@ -8,9 +8,9 @@ import android.content.Context
  *
  * Recorded by the periodic checker (~every 15 min) and when the app
  * reads a snapshot on screen. Survives reboots because it lives in
- * SharedPreferences (no BOOT permission involved; recording simply
- * resumes at the next check after the app is opened again, same as
- * the checker itself). Storage is one compact string, capped by
+ * SharedPreferences, and recording resumes on its own after a
+ * reboot: the checker restarts via RECEIVE_BOOT_COMPLETED
+ * (DESIGN §23.2). Storage is one compact string, capped by
  * [BatteryPace.prune] at 64 samples / 48 hours.
  */
 object BatteryHistory {
