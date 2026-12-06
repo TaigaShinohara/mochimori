@@ -74,7 +74,7 @@ object WidgetUpdater {
             BatteryJudge.State.UNKNOWN -> R.color.m3_onSurfaceVariant
             BatteryJudge.State.NOT_SAVING -> R.color.mochi_warning
         }
-        val labelText = compactLabel(result, snap.isHot)
+        val labelText = compactLabel(result)
         val spokenStatus = if (snap.isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
             "発熱・${result.title}"
         } else result.title
@@ -107,8 +107,18 @@ object WidgetUpdater {
         mgr.updateAppWidget(appWidgetId, views)
     }
 
-    internal fun compactLabel(result: BatteryJudge.Result, hot: Boolean): String = when {
-        hot -> "発熱"
+    /**
+     * The widget's one-word label. It follows the judge's title —
+     * which already folds heat in with the same priority as the
+     * home screen — with only the widget's compact synonyms for
+     * the two longest titles. Heat used to override everything
+     * here, so a charging-and-hot battery read 「発熱」 on the
+     * widget while the home screen's main label said 「充電中」
+     * (audit L-4; DESIGN §9 requires the label to match home).
+     * The spoken status still names the heat beside the title,
+     * mirroring the home screen's auxiliary heat line.
+     */
+    internal fun compactLabel(result: BatteryJudge.Result): String = when {
         result.state == BatteryJudge.State.EMERGENCY -> "低残量"
         result.profileActive -> "節電中"
         else -> result.title

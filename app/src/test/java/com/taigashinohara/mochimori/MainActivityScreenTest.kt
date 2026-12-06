@@ -193,7 +193,7 @@ class MainActivityScreenTest {
         val widget = android.view.LayoutInflater.from(largeTextContext).inflate(R.layout.widget_mochi, null)
         val title = widget.findViewById<TextView>(R.id.widget_label).apply {
             val normal = BatteryJudge.judge(BatteryJudge.Input(100, 28f, 77, autoSavingEnabled = true))
-            text = WidgetUpdater.compactLabel(normal, hot = false)
+            text = WidgetUpdater.compactLabel(normal)
         }
         val percent = widget.findViewById<TextView>(R.id.widget_percent).apply { text = "100%" }
         val size = (110 * largeTextContext.resources.displayMetrics.density).toInt()
