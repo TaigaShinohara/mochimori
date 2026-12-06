@@ -330,7 +330,19 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context, intent: Intent) {
             val latest = BatterySnapshot.read(context, intent)
             val previous = snap
-            if (latest == previous || !prefs.getBoolean("onboarding_done", false)) return
+            if (!prefs.getBoolean("onboarding_done", false)) return
+            // Audit L-3: the snapshot's full equality includes the
+            // charge counter and the remaining charge time, which
+            // move constantly while charging — comparing on them
+            // rebuilt the whole home screen on nearly every
+            // broadcast. Only a change in the values the visible UI
+            // renders from (BatterySnapshot.hasSameDisplayStateAs)
+            // may trigger the rebuild; anything else just refreshes
+            // the stored snapshot for the next rebuild.
+            if (previous != null && latest.hasSameDisplayStateAs(previous)) {
+                snap = latest
+                return
+            }
             if (previous == null || latest.levelKnown != previous.levelKnown ||
                 latest.levelPercent != previous.levelPercent || latest.charging != previous.charging ||
                 latest.isHot != previous.isHot
@@ -1120,7 +1132,17 @@ class MainActivity : AppCompatActivity() {
             // the lines need more room than is left. The default
             // (closed) state never scrolls; that is what the user's
             // instruction governs.
-            val timeAndHealth = listOfNotNull(remainingText).plus(healthLines)
+            // Measured whole-device usage over the last 24 hours
+            // (v0.4.5, audit M-2's minimal form): a sum of the
+            // recorded history's discharging drops, labelled as
+            // measured. Per-app usage is NOT shown — it needs the
+            // usage-stats permission this app does not take
+            // (DESIGN §23.5). The line is omitted until the history
+            // can support it, like every other honest gap here.
+            val usageText = BatteryPace.drainedPercentInWindow(
+                BatteryHistory.load(this), System.currentTimeMillis(),
+            )?.let { "直近24時間で ${it}% 使用（実測）" }
+            val timeAndHealth = listOfNotNull(remainingText, usageText).plus(healthLines)
             if (timeAndHealth.isNotEmpty()) {
                 lowerCol.addView(foldHeading("残り時間と健康状態"))
                 timeAndHealth.forEach { line ->
@@ -1941,7 +1963,9 @@ class MainActivity : AppCompatActivity() {
         groupLp.topMargin = dp(8)
         col.addView(group, groupLp)
         val note = label(
-            "バックグラウンドでは端末の状態により通知が遅れることがあります。",
+            // DESIGN §16.1's canonical wording (audit L-1): the note
+            // must name the ~15-minute check interval it warns about.
+            "チェックは約15分ごとのため、通知は残量に届いてから少し遅れることがあります",
             taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
         )
         val noteLp = LinearLayout.LayoutParams(

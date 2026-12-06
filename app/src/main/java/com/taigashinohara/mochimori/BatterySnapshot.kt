@@ -32,6 +32,25 @@ data class BatterySnapshot(
 ) {
     val isHot: Boolean get() = tempKnown && tempC >= BatteryJudge.HOT_TEMP_C
 
+    /**
+     * True when every field the visible UI renders from is equal.
+     * The charge counter and the remaining charge time are
+     * deliberately excluded: they move constantly while charging
+     * and only feed fold-out detail lines, so they must not drive
+     * home-screen rebuilds (audit L-3).
+     */
+    fun hasSameDisplayStateAs(other: BatterySnapshot): Boolean =
+        levelPercent == other.levelPercent &&
+            levelKnown == other.levelKnown &&
+            tempC == other.tempC &&
+            tempKnown == other.tempKnown &&
+            charging == other.charging &&
+            brightness == other.brightness &&
+            canWriteSettings == other.canWriteSettings &&
+            health == other.health &&
+            voltageMv == other.voltageMv &&
+            cycleCount == other.cycleCount
+
     companion object {
         fun read(
             context: Context,

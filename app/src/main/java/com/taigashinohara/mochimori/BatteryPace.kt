@@ -35,6 +35,9 @@ object BatteryPace {
      *  behaviour (e.g. overnight standby) must not dilute today's use. */
     const val WINDOW_MS = 6L * 60 * 60 * 1000
 
+    /** Window for the measured whole-device usage line (v0.4.5). */
+    const val USAGE_WINDOW_MS = 24L * 60 * 60 * 1000
+
     /**
      * Estimated minutes until the battery reaches 0%, from the current
      * discharge session in [samples]. Null when the history is not
@@ -59,6 +62,41 @@ object BatteryPace {
         if (drop < MIN_DROP_PERCENT) return null
         val percentPerHour = drop.toDouble() * 3_600_000.0 / spanMs
         return (newest.levelPercent / percentPerHour * 60.0).roundToLong()
+    }
+
+    /**
+     * Total measured drain (percent points) inside the last
+     * [windowMs], summed over consecutive discharging sample pairs;
+     * charging gains never subtract (v0.4.5, audit M-2's minimal
+     * usage view: whole-device and measured — per-app usage needs
+     * PACKAGE_USAGE_STATS and stays deferred, DESIGN §23.5).
+     *
+     * Null when the discharging observation span is shorter than
+     * [MIN_SPAN_MS] or the total drain is under 1%: the caller then
+     * omits the line instead of dressing a guess up as a reading.
+     */
+    fun drainedPercentInWindow(
+        samples: List<Sample>,
+        nowMs: Long,
+        windowMs: Long = USAGE_WINDOW_MS,
+    ): Int? {
+        val sorted = samples.sortedBy { it.timeMs }
+            .filter { nowMs - it.timeMs <= windowMs }
+        var total = 0
+        var spanMs = 0L
+        var prev: Sample? = null
+        for (s in sorted) {
+            val p = prev
+            if (p != null && !p.charging && !s.charging && s.timeMs > p.timeMs) {
+                if (s.levelPercent < p.levelPercent) {
+                    total += p.levelPercent - s.levelPercent
+                }
+                spanMs += s.timeMs - p.timeMs
+            }
+            prev = s
+        }
+        if (spanMs < MIN_SPAN_MS || total < 1) return null
+        return total
     }
 
     /** Drop samples older than [MAX_AGE_MS] and cap the list length. */

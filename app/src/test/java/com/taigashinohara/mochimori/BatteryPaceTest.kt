@@ -11,6 +11,38 @@ class BatteryPaceTest {
     private fun s(atMin: Long, level: Int, charging: Boolean = false) =
         BatteryPace.Sample(t0 + atMin * min, level, charging)
 
+    // ---- drainedPercentInWindow (v0.4.5, audit M-2) ----
+
+    @Test fun drained_sumsDischargingDropsAndIgnoresChargingGains() {
+        val now = t0 + 180 * min
+        val samples = listOf(
+            s(0, 90), s(30, 85), // −5 while discharging
+            s(60, 88, charging = true), s(90, 95, charging = true), // charging: ignored
+            s(120, 94), s(180, 90), // −4 while discharging
+        )
+        assertEquals(9, BatteryPace.drainedPercentInWindow(samples, now))
+    }
+
+    @Test fun drained_spanTooShort_returnsNull() {
+        val now = t0 + 20 * min
+        assertNull(BatteryPace.drainedPercentInWindow(listOf(s(0, 90), s(20, 80)), now))
+    }
+
+    @Test fun drained_underOnePercent_returnsNull() {
+        val now = t0 + 120 * min
+        // Two hours observed, but the level never moved: no honest number.
+        assertNull(BatteryPace.drainedPercentInWindow(listOf(s(0, 90), s(120, 90)), now))
+    }
+
+    @Test fun drained_ignoresSamplesOutsideTheWindow() {
+        val now = t0 + 26 * 60 * min
+        val samples = listOf(
+            s(0, 100), s(60, 50), // 25+ hours old: outside the 24h window
+            s(25 * 60, 60), s(26 * 60, 55), // −5 inside the window
+        )
+        assertEquals(5, BatteryPace.drainedPercentInWindow(samples, now))
+    }
+
     @Test fun noSamples_returnsNull() {
         assertNull(BatteryPace.estimateMinutesToEmpty(emptyList()))
     }
