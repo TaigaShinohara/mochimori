@@ -97,7 +97,7 @@ object ChecklistGuide {
             kind = Kind.APP_SCREEN,
             what = "このアプリの自動節電をONにします。残量が30%以下になると、明るさと消灯時間を自動で節電側に切り替えます",
             tradeoff = "残量が減ると、明るさが自動で下がり、画面が早めに消えるようになります",
-            actionLabel = "ルール画面を開く",
+            actionLabel = "設定画面を開く",
         ),
         SavingChecklist.Item.WIFI to Guide(
             kind = Kind.SETTINGS,

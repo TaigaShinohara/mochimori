@@ -312,6 +312,19 @@ import kotlin.math.roundToLong
  * as a tag, an icon per card on its group's coloured disc. The
  * v0.3.22 texts are carried verbatim; only the presentation
  * moved. The home default state and the tab name are unchanged.
+ * v0.4.8: the screen structure changes at the user's instruction
+ * (DESIGN §25). The rules TAB is retired: the Navigation Bar is
+ * home / tips only, and the rules screen's content — every group,
+ * switch and flow, unchanged — becomes a pushed 設定 screen
+ * opened from the toolbar's gear action on home. The savings
+ * level moves OUT of the numbers fold to a compact strip at the
+ * top of home (level + progress + distance to the next level);
+ * tapping it opens a pushed ステータス screen carrying the whole
+ * savings picture — total, yen, level detail, counting start and
+ * the badge shelf inline (the badge dialog is retired with the
+ * fold group, so the badges have exactly one home). Pushed
+ * screens hide the Navigation Bar and carry a toolbar back arrow
+ * home. Screen indices: 0 home, 1 settings, 2 tips, 3 status.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -413,7 +426,7 @@ class MainActivity : AppCompatActivity() {
         const val CHECK_DONUT = 52
 
         // Level-alert presets (v0.3.22): the values offered as
-        // Filter Chips on the rules screen. Any other value the
+        // Filter Chips on the settings screen. Any other value the
         // user adds stands beside them as an Input Chip; the
         // stored selection does not distinguish the two.
         val LEVEL_ALERT_PRESETS = listOf(50, 40, 30, 20, 10)
@@ -458,6 +471,19 @@ class MainActivity : AppCompatActivity() {
             // No custom background (v0.3.21): the Top App Bar keeps
             // its component default container colour.
         }
+        // The toolbar's one action is the gear into 設定 (v0.4.8):
+        // it shows on home only — showScreen owns its visibility,
+        // along with the pushed screens' back arrow and titles.
+        toolbar.inflateMenu(R.menu.toolbar)
+        toolbar.setOnMenuItemClickListener { item ->
+            if (item.itemId == R.id.action_settings) {
+                showScreen(1)
+                true
+            } else {
+                false
+            }
+        }
+        toolbar.setNavigationOnClickListener { showScreen(0) }
         root.addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         ViewCompat.setOnApplyWindowInsetsListener(toolbar) { v, insets ->
             val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
@@ -481,7 +507,6 @@ class MainActivity : AppCompatActivity() {
                 if (syncingNav) return@setOnItemSelectedListener true
                 showScreen(
                     when (item.itemId) {
-                        R.id.nav_rules -> 1
                         R.id.nav_tips -> 2
                         else -> 0
                     },
@@ -566,20 +591,39 @@ class MainActivity : AppCompatActivity() {
             previousScroll?.accessibilityFocusTag()
         } else null
         currentScreen = index
-        // Keep the Navigation Bar selection in sync without re-entering the listener.
-        val targetId = when (index) {
-            1 -> R.id.nav_rules
-            2 -> R.id.nav_tips
-            else -> R.id.nav_home
+        // Chrome per screen kind (v0.4.8): the two TAB screens
+        // (0 home / 2 tips) keep the Navigation Bar and the plain
+        // app title; the two PUSHED screens (1 設定 / 3 ステータス)
+        // hide the bar, take their own title and carry the back
+        // arrow home. The gear action is home's doorway into 設定,
+        // so it exists on home only.
+        val pushed = index == 1 || index == 3
+        bottomNav.visibility = if (pushed) View.GONE else View.VISIBLE
+        toolbar.title = when (index) {
+            1 -> "設定"
+            3 -> "ステータス"
+            else -> "もち守り"
         }
-        if (bottomNav.selectedItemId != targetId) {
-            syncingNav = true
-            bottomNav.selectedItemId = targetId
-            syncingNav = false
+        toolbar.navigationIcon = if (pushed) {
+            ContextCompat.getDrawable(this, R.drawable.ic_arrow_back)
+        } else {
+            null
+        }
+        toolbar.navigationContentDescription = if (pushed) "戻る" else null
+        toolbar.menu.findItem(R.id.action_settings)?.isVisible = index == 0
+        if (!pushed) {
+            // Keep the Navigation Bar selection in sync without re-entering the listener.
+            val targetId = if (index == 2) R.id.nav_tips else R.id.nav_home
+            if (bottomNav.selectedItemId != targetId) {
+                syncingNav = true
+                bottomNav.selectedItemId = targetId
+                syncingNav = false
+            }
         }
         val screen = when (index) {
-            1 -> buildRules()
+            1 -> buildSettings()
             2 -> buildTips()
+            3 -> buildStatus()
             else -> buildHome()
         }
         setContent(screen)
@@ -744,6 +788,12 @@ class MainActivity : AppCompatActivity() {
     // ---------- Onboarding (R6; M3 button hierarchy) ----------
     private fun showOnboarding(page: Int) {
         onboardingPage = page
+        // Onboarding predates the tab chrome: no gear, no back
+        // arrow, the plain app title (the bottom bar is hidden by
+        // the caller / finish path).
+        toolbar.menu.findItem(R.id.action_settings)?.isVisible = false
+        toolbar.navigationIcon = null
+        toolbar.title = "もち守り"
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -861,7 +911,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The ~15-minute check interval is no longer a permanent line on the
-     * rules screen (audit R-8): it is told once, at the moment it becomes
+     * settings screen (audit R-8): it is told once, at the moment it becomes
      * relevant — when auto-saving is (first) ON — and never repeated.
      */
     private fun showIntervalNoteOnce() {
@@ -937,6 +987,16 @@ class MainActivity : AppCompatActivity() {
             // objects all follow the checklist scene.
             heatScene = faceHeatScene
         }
+        // The level strip (v0.4.8): the savings level's standing
+        // home is now the TOP of this screen — one compact tappable
+        // band (level + name, a slim progress bar, the distance to
+        // the next level) that opens the ステータス screen, where
+        // the whole savings picture and the badge shelf live. It
+        // costs one fixed band of height; the face slot below is
+        // weight-driven in the default state, so the no-scroll fit
+        // holds by the same construction as before. The numbers
+        // fold no longer carries any of this (see buildStatus).
+        col.addView(levelStrip())
         val faceParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(FACE_H_MIN), if (expanded || urgent) 0f else 1f,
         )
@@ -1144,62 +1204,14 @@ class MainActivity : AppCompatActivity() {
             // the lines need more room than is left. The default
             // (closed) state never scrolls; that is what the user's
             // instruction governs.
-            // The savings ledger (v0.4.7, DESIGN §24): the game's
-            // home. The total is an ESTIMATE from the documented
-            // model in SavingsMath — never a measurement — and the
-            // group heading, the total line and the money line all
-            // carry that on their face: 推定 in the heading and the
-            // total, the unit price named next to the yen figure.
-            // Counting started with this version (the past cannot
-            // be reconstructed), and the start date is printed so
-            // the total's scope is visible. The group lives inside
-            // this fold, so the home default state (face, level,
-            // verdict) is untouched.
-            val savings = SavingsTracker.state(this)
-            val savingsLevel = SavingsMath.levelFor(savings.totalWh)
-            lowerCol.addView(foldHeading("節電の貯金（推定）"))
-            lowerCol.addView(label(
-                "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
-                taBodySmall, literalColor = colorOnSurfaceVariant,
-            ))
-            lowerCol.addView(label(
-                "お金にすると ${SavingsMath.formatYen(savings.totalWh)}" +
-                    "（${SavingsMath.YEN_PER_KWH}円/kWhで計算）",
-                taBodySmall, literalColor = colorOnSurfaceVariant,
-            ))
-            lowerCol.addView(label(
-                "Lv${savingsLevel.level} ${savingsLevel.name}",
-                taBodySmall, literalColor = colorOnSurfaceVariant,
-            ))
-            val savingsBar = com.google.android.material.progressindicator
-                .LinearProgressIndicator(this).apply {
-                    progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
-                    trackCornerRadius = dp(4)
-                }
-            val savingsBarLp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            savingsBarLp.topMargin = dp(4)
-            savingsBarLp.leftMargin = dp(24)
-            savingsBarLp.rightMargin = dp(24)
-            lowerCol.addView(savingsBar, savingsBarLp)
-            val savingsRemaining = SavingsMath.remainingToNextWh(savings.totalWh)
-            lowerCol.addView(label(
-                if (savingsRemaining != null) {
-                    "次のレベルまで あと約${SavingsMath.formatWh(savingsRemaining)}"
-                } else {
-                    "いちばん上のレベルです"
-                },
-                taBodySmall, literalColor = colorOnSurfaceVariant,
-            ))
-            if (savings.trackingSinceMs > 0L) {
-                lowerCol.addView(label(
-                    "${monthDayText(savings.trackingSinceMs)}から計測",
-                    taBodySmall, literalColor = colorOnSurfaceVariant,
-                ))
-            }
-            lowerCol.addView(textButton("バッジを見る") { showBadgesDialog() }
-                .apply { tag = "home:badges" })
+            // The savings ledger is NOT here any more (v0.4.8):
+            // the level's summary is the strip at the top of home
+            // and its full picture — total, yen, level detail and
+            // the badge shelf — lives on the ステータス screen
+            // (buildStatus), so the game has exactly one home and
+            // this fold keeps only measured numbers: the remaining
+            // time and health, the per-app usage, and the raw
+            // values below.
             // Measured whole-device usage over the last 24 hours
             // (v0.4.5, audit M-2's minimal form): a sum of the
             // recorded history's discharging drops, labelled as
@@ -1265,6 +1277,159 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The level strip at the top of home (v0.4.8, user instruction:
+     * 「節電レベルはホームの上部に表示。タッチしたらステータス画面
+     * に遷移」): one compact band — 「Lv○ ○○」 on the left, the
+     * distance to the next level on the right, a slim progress bar
+     * under both — with the standard selectable ripple. Tapping it
+     * opens the status screen (showScreen(3)). It shows the LEVEL
+     * only: the totals and the money live on the status screen, so
+     * nothing about the savings is stated twice (the v0.3.24 noise
+     * audit's line, applied to the new structure).
+     */
+    private fun levelStrip(): View {
+        val savings = SavingsTracker.state(this)
+        val level = SavingsMath.levelFor(savings.totalWh)
+        val remaining = SavingsMath.remainingToNextWh(savings.totalWh)
+        val band = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+            minimumHeight = dp(48) // M3 minimum touch target
+            val tv = TypedValue()
+            if (theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                setBackgroundResource(tv.resourceId)
+            }
+            isClickable = true
+            isFocusable = true
+            tag = "home:level"
+            contentDescription =
+                "節電レベル ${level.level}、${level.name}。" +
+                    (if (remaining != null) {
+                        "次のレベルまで あと約${SavingsMath.formatWh(remaining)}。"
+                    } else {
+                        "いちばん上のレベルです。"
+                    }) +
+                    "タップでステータスを開く"
+            setOnClickListener { showScreen(3) }
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(
+            label("Lv${level.level} ${level.name}", taTitleMedium, literalColor = colorOnSurface, center = false),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        head.addView(
+            label(
+                if (remaining != null) "あと約${SavingsMath.formatWh(remaining)}" else "いちばん上",
+                taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
+            ),
+        )
+        band.addView(head)
+        val bar = com.google.android.material.progressindicator
+            .LinearProgressIndicator(this).apply {
+                progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
+                trackCornerRadius = dp(4)
+            }
+        val barLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        barLp.topMargin = dp(4)
+        band.addView(bar, barLp)
+        return band
+    }
+
+    // ---------- Status (v0.4.8) ----------
+
+    /**
+     * The status screen (v0.4.8): the savings game's one home,
+     * reached by tapping home's level strip. Everything the
+     * v0.4.7 numbers-fold group and badge dialog showed, in one
+     * scrolling column: the estimated total (推定 on its face, as
+     * always — SavingsMath's model is an estimate, never a
+     * measurement), the yen equivalent with its unit price, the
+     * level with its progress bar and the distance to the next,
+     * the counting start date, and the badge shelf inline —
+     * every level's badge, earned ones with their day, unearned
+     * ones with the distance left. The toolbar carries the back
+     * arrow home (see showScreen); nothing here operates the
+     * device.
+     */
+    private fun buildStatus(): View {
+        val savings = SavingsTracker.state(this)
+        val level = SavingsMath.levelFor(savings.totalWh)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
+        }
+        col.addView(label("節電の貯金（推定）", taTitleLarge, literalColor = colorOnSurface, center = false))
+        val total = label(
+            "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
+            taBodyLarge, literalColor = colorOnSurface, center = false,
+        )
+        val totalLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        totalLp.topMargin = dp(12)
+        total.layoutParams = totalLp
+        col.addView(total)
+        col.addView(label(
+            "お金にすると ${SavingsMath.formatYen(savings.totalWh)}" +
+                "（${SavingsMath.YEN_PER_KWH}円/kWhで計算）",
+            taBodyMedium, literalColor = colorOnSurfaceVariant, center = false,
+        ))
+        val levelLabel = label(
+            "Lv${level.level} ${level.name}", taTitleMedium,
+            literalColor = colorOnSurface, center = false,
+        )
+        val levelLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        levelLp.topMargin = dp(ACTION_GAP)
+        levelLabel.layoutParams = levelLp
+        col.addView(levelLabel)
+        val bar = com.google.android.material.progressindicator
+            .LinearProgressIndicator(this).apply {
+                progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
+                trackCornerRadius = dp(4)
+            }
+        val barLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        barLp.topMargin = dp(8)
+        col.addView(bar, barLp)
+        val remaining = SavingsMath.remainingToNextWh(savings.totalWh)
+        col.addView(label(
+            if (remaining != null) {
+                "次のレベルまで あと約${SavingsMath.formatWh(remaining)}"
+            } else {
+                "いちばん上のレベルです"
+            },
+            taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
+        ))
+        if (savings.trackingSinceMs > 0L) {
+            col.addView(label(
+                "${monthDayText(savings.trackingSinceMs)}から計測",
+                taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
+            ))
+        }
+        col.addView(groupHeading("バッジ"))
+        val dates = SavingsTracker.badgeDates(this)
+        SavingsMath.LEVELS.forEach { def ->
+            col.addView(
+                badgeRow(
+                    def,
+                    earned = SavingsMath.isEarned(def, savings.totalWh),
+                    earnedDateMs = dates[def.level],
+                    totalWh = savings.totalWh,
+                ),
+            )
+        }
+        return ScrollView(this).apply { addView(col) }
+    }
+
     /** 「M月d日」 for the ledger's dates (counting start, badge days). */
     private fun monthDayText(ms: Long): String =
         java.text.SimpleDateFormat("M月d日", java.util.Locale.JAPAN)
@@ -1285,37 +1450,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The badge shelf (v0.4.7): every level's badge in one quiet
-     * dialog — earned ones wear their medal colour and the day
-     * they were reached, unearned ones sit in the surface-variant
-     * tone with the distance left to go. Same dialog manner as the
-     * checklist explanation sheet: it exists only while open, and
-     * the fold keeps just the summary.
+     * One row of the status screen's badge shelf (v0.4.7 as a
+     * dialog, inline on the status screen since v0.4.8): earned
+     * badges wear their medal colour and the day they were
+     * reached, unearned ones sit in the surface-variant tone with
+     * the distance left to go.
      */
-    private fun showBadgesDialog() {
-        val savings = SavingsTracker.state(this)
-        val dates = SavingsTracker.badgeDates(this)
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(8))
-        }
-        SavingsMath.LEVELS.forEach { def ->
-            list.addView(
-                badgeRow(
-                    def,
-                    earned = SavingsMath.isEarned(def, savings.totalWh),
-                    earnedDateMs = dates[def.level],
-                    totalWh = savings.totalWh,
-                ),
-            )
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("バッジ")
-            .setView(ScrollView(this).apply { addView(list) })
-            .setPositiveButton("閉じる", null)
-            .show()
-    }
-
     private fun badgeRow(
         def: SavingsMath.LevelDef,
         earned: Boolean,
@@ -1476,8 +1616,8 @@ class MainActivity : AppCompatActivity() {
      * take the warning role (the tier is the "push harder" one);
      * the surface, marks and row language are unchanged. [footer],
      * when given, is appended under the rows (the normal card
-     * carries the guide row to the rules screen there — the
-     * limit-mode switch itself moved to rules alone in v0.3.18).
+     * carries the guide row to the settings screen there — the
+     * limit-mode switch itself moved to settings alone in v0.3.18).
      * v0.3.19 compacted the card (CHECK_* density tokens: 52dp
      * donut, 8dp card padding, padding-free head texts). v0.3.20
      * makes EVERY card an accordion (the user's instruction: show
@@ -1609,11 +1749,12 @@ class MainActivity : AppCompatActivity() {
     /**
      * Guide row at the foot of the normal checklist card (v0.3.18,
      * audit F-3): until v0.3.17 this foot carried a second
-     * 「限界まで節電」 switch, duplicating the rules screen's — one
-     * setting in two places, and a "decide" control on the "look
-     * and fix" screen. The switch now lives on the rules screen
-     * only. In its place the card's foot carries a quiet guide line
-     * that names where the switch lives and taps through to it:
+     * 「限界まで節電」 switch, duplicating the settings screen's —
+     * one setting in two places, and a "decide" control on the
+     * "look and fix" screen. The switch now lives on the settings
+     * screen only (the rules screen until v0.4.7, 設定 since
+     * v0.4.8). In its place the card's foot carries a quiet guide
+     * line that names where the switch lives and taps through to it:
      * the reach is the same 1 tap the switch itself had, and the
      * mode's state is still visible right here — the limit card
      * below exists exactly while the mode is ON.
@@ -1630,11 +1771,11 @@ class MainActivity : AppCompatActivity() {
             }
             isClickable = true
             isFocusable = true
-            contentDescription = "限界まで節電はルールで切り替え"
+            contentDescription = "限界まで節電は設定で切り替え"
             setOnClickListener { showScreen(1) }
         }
         val tv = label(
-            "限界まで節電はルールで切り替え", taBodyMedium,
+            "限界まで節電は設定で切り替え", taBodyMedium,
             literalColor = colorSecondary, center = false,
         )
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1832,13 +1973,14 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The destinations a row tap has always led to: the settings
-     * screen that owns the value, the rules screen for this app's
-     * own toggle, the permission flow when the auto-saving row is
-     * waiting on it, and a how-to dialog for temperature — heat has
-     * no settings screen, so the honest destination is an
-     * explanation (the same cooling advice the home HEAT line
-     * gives, spelled out). The v0.3.16 rows each open the settings
-     * screen that owns their switch (Wi-Fi, data usage, location,
+     * screen that owns the value, this app's own 設定 screen for
+     * the auto-saving toggle, the permission flow when the
+     * auto-saving row is waiting on it, and a how-to dialog for
+     * temperature — heat has no settings screen of its own, so
+     * the honest destination is an explanation (the same cooling
+     * advice the home HEAT line gives, spelled out). The v0.3.16
+     * rows each open the settings screen that owns their switch
+     * (Wi-Fi, data usage, location,
      * NFC, Bluetooth, sound for haptics, display for the dark
      * theme). Since v0.3.26 every row reaches this only through
      * its explanation sheet's primary button.
@@ -1918,8 +2060,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------- Rules ----------
-    private fun buildRules(): View {
+    // ---------- Settings (the rules screen until v0.4.7) ----------
+    /**
+     * The settings screen (v0.4.8): the former rules TAB's content
+     * — the stages card and its master switch, the notification
+     * group with the level alerts, haptics, the limit-mode switch
+     * and the permission group — carried over whole: no group,
+     * switch, key or flow changed, only the screen's place and
+     * name moved (tab → pushed screen opened from home's toolbar
+     * gear). The toolbar carries the back arrow home (see
+     * showScreen).
+     */
+    private fun buildSettings(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
@@ -2039,7 +2191,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Group heading on the rules screen (v0.3.18, audit F-5):
+     * Group heading on the settings screen (v0.3.18, audit F-5):
      * TitleMedium in onSurface (the tertiary tint it carried until
      * v0.3.20 was retired by the M3 standardisation — headings are
      * structure, and structure is not coloured), with one
@@ -2058,7 +2210,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The WRITE_SETTINGS permission's state and entrance, in the
-     * rules screen's 許可 group (v0.3.18, audit F-6): a switch-row
+     * settings screen's 許可 group (v0.3.18, audit F-6): a switch-row
      * shape — name on the left, state on the right. Granted shows
      * a quiet state word; not granted shows the text-button part
      * wired to the same request flow onboarding and home use.
