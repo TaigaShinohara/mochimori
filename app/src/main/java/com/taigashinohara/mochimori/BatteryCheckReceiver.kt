@@ -30,6 +30,12 @@ class BatteryCheckReceiver : BroadcastReceiver() {
             val prefs = UserRules.read(context)
             if (prefs.getBoolean("onboarding_done", false)) {
                 ProfileManager.reconcile(context, snapshot)
+                // Price the stretch since the last check for the
+                // savings ledger (v0.4.7): after reconcile, so the
+                // input is the session state just settled. The
+                // ledger's own rules (two-confirmation, capped
+                // gaps) live in SavingsMath.
+                SavingsTracker.tick(context, snapshot)
                 if (snapshot.levelKnown) updateAlerts(context, prefs, snapshot)
             }
             // Render after applying or restoring settings.

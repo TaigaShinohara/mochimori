@@ -9,11 +9,15 @@
              first-run guide while its permissions are still
              ungranted (audit L-6). -->
         <exclude domain="sharedpref" path="user_rules.xml" />
+        <!-- savings_ledger is this device's own savings book
+             (v0.4.7): a new device starts counting from zero. -->
+        <exclude domain="sharedpref" path="savings_ledger.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="profile_state.xml" />
         <exclude domain="sharedpref" path="rules.xml" />
         <exclude domain="sharedpref" path="battery_history.xml" />
         <exclude domain="sharedpref" path="user_rules.xml" />
+        <exclude domain="sharedpref" path="savings_ledger.xml" />
     </device-transfer>
 </data-extraction-rules>

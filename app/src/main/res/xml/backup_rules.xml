@@ -7,4 +7,7 @@
          new device, or the new device would skip the first-run guide
          while its permissions are still ungranted (audit L-6). -->
     <exclude domain="sharedpref" path="user_rules.xml" />
+    <!-- savings_ledger is this device's own savings book (v0.4.7):
+         a new device starts counting from its own first day. -->
+    <exclude domain="sharedpref" path="savings_ledger.xml" />
 </full-backup-content>

@@ -27,6 +27,21 @@ object ProfileManager {
     @Synchronized
     fun restore(context: Context): Boolean = session(context).restore()
 
+    /**
+     * The original values of the settings the live session changed,
+     * keyed by the Settings.System key (v0.4.7): the input for the
+     * savings estimate (SavingsTracker). The estimate may only
+     * price what a session is actually holding at its targets, so
+     * this is empty unless the session's status is ACTIVE — an
+     * ALREADY_SET session changed nothing and prices at zero, and a
+     * USER_CHANGED session is paused until its values are back.
+     */
+    @Synchronized
+    fun changedOriginals(context: Context): Map<String, Int> {
+        val s = session(context)
+        return if (s.status() == Status.ACTIVE) s.originals().toMap() else emptyMap()
+    }
+
     fun reconcile(context: Context, snap: BatterySnapshot) {
         val enabled = UserRules.read(context).getBoolean("auto_saving", true)
         when {
@@ -88,7 +103,7 @@ object ProfileManager {
 
         private fun phase() = journal.getString("phase", null)?.let(Phase::valueOf)
 
-        private fun originals() = Setting.entries.mapNotNull { setting ->
+        fun originals() = Setting.entries.mapNotNull { setting ->
             if (journal.contains(setting.key)) setting to journal.getInt(setting.key, 0) else null
         }
 
