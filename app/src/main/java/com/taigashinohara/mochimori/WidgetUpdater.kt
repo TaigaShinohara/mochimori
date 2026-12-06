@@ -39,6 +39,13 @@ object WidgetUpdater {
     fun updateOne(context: Context, mgr: AppWidgetManager, appWidgetId: Int) {
         val prefs = UserRules.read(context)
         val snap = BatterySnapshot.read(context)
+        // The checklist reads come first: the judge's brightness
+        // verdict needs the brightness mode from the same reads
+        // (audit M-1), so both judgements below share one input.
+        val checklistInput = ChecklistReader.read(
+            context, snap,
+            autoSavingEnabled = prefs.getBoolean("auto_saving", true),
+        )
         val result = BatteryJudge.judge(
             BatteryJudge.Input(
                 levelPercent = snap.levelPercent,
@@ -50,6 +57,7 @@ object WidgetUpdater {
                 profileStatus = ProfileManager.status(context),
                 canWriteSettings = snap.canWriteSettings,
                 levelKnown = snap.levelKnown,
+                brightnessAuto = checklistInput.brightnessAuto == true,
             ),
         )
         // Heat scene (v0.3.27): the still's burning → cooling
@@ -58,12 +66,7 @@ object WidgetUpdater {
         // limit items excluded) — the widget never judges
         // differently. The auto-saving flag is the same one this
         // updater already feeds the judge.
-        val normalEntries = SavingChecklist.evaluateNormal(
-            ChecklistReader.read(
-                context, snap,
-                autoSavingEnabled = prefs.getBoolean("auto_saving", true),
-            ),
-        )
+        val normalEntries = SavingChecklist.evaluateNormal(checklistInput)
         val scene = HeatScene.of(normalEntries, charging = snap.charging)
         val labelColorRes = when (result.state) {
             BatteryJudge.State.SAVING, BatteryJudge.State.CHARGING -> R.color.mochi_state_cool

@@ -35,14 +35,20 @@ object ChecklistReader {
      * exactly the same reads — the widget's heat expression must
      * never be able to disagree with the home screen's list.
      */
+    /** The brightness mode on its own (BatteryJudge needs it without
+     *  assembling the whole checklist input). Null when the mode
+     *  setting itself could not be read. */
+    fun brightnessAuto(context: Context): Boolean? = try {
+        Settings.System.getInt(
+            context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+        ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    } catch (e: Settings.SettingNotFoundException) {
+        null
+    }
+
     fun read(context: Context, s: BatterySnapshot, autoSavingEnabled: Boolean): SavingChecklist.Input {
         val cr = context.contentResolver
-        val brightnessAuto: Boolean? = try {
-            Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE) ==
-                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
-        } catch (e: Settings.SettingNotFoundException) {
-            null
-        }
+        val brightnessAuto = brightnessAuto(context)
         val timeoutMs = try {
             Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT)
         } catch (e: Settings.SettingNotFoundException) {

@@ -524,6 +524,7 @@ class MainActivity : AppCompatActivity() {
                 profileStatus = ProfileManager.status(this),
                 canWriteSettings = s.canWriteSettings,
                 levelKnown = s.levelKnown,
+                brightnessAuto = ChecklistReader.brightnessAuto(this) == true,
             ),
         )
     }

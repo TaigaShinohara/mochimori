@@ -22,6 +22,13 @@ object BatteryJudge {
         /** False when the battery level could not be read. */
         val levelKnown: Boolean = true,
         val profileStatus: ProfileManager.Status = ProfileManager.Status.INACTIVE,
+        /** True in automatic brightness mode. The stored manual value
+         *  means nothing while the system adjusts brightness itself,
+         *  so the near-max verdict must not fire — the checklist's
+         *  brightness row has always judged automatic mode as OK
+         *  (「できてる（自動）」), and DESIGN §12 requires the face
+         *  and the list to share criteria (audit M-1). */
+        val brightnessAuto: Boolean = false,
     )
 
     data class Result(
@@ -83,7 +90,13 @@ object BatteryJudge {
                 "電池が熱い（${formatTemp(input.tempC)}℃）",
                 FixKind.HEAT,
             )
-            input.brightness >= BRIGHTNESS_NEAR_MAX -> Result(
+            // Automatic brightness is judged like the checklist does:
+            // the mode itself is the saving behaviour, whatever value
+            // happens to be stored for manual mode (audit M-1). The
+            // fix offered for this verdict also switches the mode to
+            // manual, so firing it in auto mode would "fix" a state
+            // the checklist calls done.
+            input.brightness >= BRIGHTNESS_NEAR_MAX && !input.brightnessAuto -> Result(
                 State.NOT_SAVING,
                 "明るさが最大付近のまま",
                 FixKind.BRIGHTNESS,
@@ -98,6 +111,13 @@ object BatteryJudge {
                 when {
                     input.profileStatus == ProfileManager.Status.ACTIVE -> Result(
                         State.SAVING, "自動節電の設定を適用済み", FixKind.NONE, profileActive = true,
+                    )
+                    input.profileStatus == ProfileManager.Status.ALREADY_SET -> Result(
+                        // The profile changed nothing — the values were
+                        // already at saver levels (audit M-3). Say
+                        // exactly that instead of claiming an
+                        // application that never happened.
+                        State.SAVING, "画面設定はすでに節電の値です", FixKind.NONE,
                     )
                     input.profileStatus == ProfileManager.Status.USER_CHANGED -> Result(
                         State.SAVING, "手動で変更した画面設定を使用中", FixKind.NONE,

@@ -25,6 +25,18 @@ class BatteryJudgeTest {
         assertEquals(BatteryJudge.FixKind.BRIGHTNESS, r.fixKind)
     }
 
+    @Test fun maxBrightnessInAutoMode_isSaving_likeTheChecklist() {
+        // Audit M-1: in automatic brightness mode the stored manual
+        // value is meaningless — the checklist judges the mode itself
+        // as できてる（自動）, so the face must not contradict it.
+        val r = BatteryJudge.judge(
+            BatteryJudge.Input(80, 30f, 255, autoSavingEnabled = true, brightnessAuto = true),
+        )
+        assertTrue(r.saving)
+        assertEquals(BatteryJudge.State.SAVING, r.state)
+        assertEquals(BatteryJudge.FixKind.NONE, r.fixKind)
+    }
+
     @Test fun lowLevelWithoutAutoSaving_isNotSaving() {
         val r = BatteryJudge.judge(BatteryJudge.Input(20, 30f, 100, autoSavingEnabled = false))
         assertFalse(r.saving)
@@ -37,6 +49,20 @@ class BatteryJudgeTest {
         )
         assertTrue(r.saving)
         assertEquals("自動節電中", r.title)
+    }
+
+    @Test fun lowLevelWithProfileAlreadySet_doesNotClaimApplied() {
+        // Audit M-3: a session that changed nothing must not be
+        // announced as 「適用済み」.
+        val r = BatteryJudge.judge(
+            BatteryJudge.Input(
+                20, 30f, 50, autoSavingEnabled = true,
+                profileStatus = ProfileManager.Status.ALREADY_SET,
+            ),
+        )
+        assertTrue(r.saving)
+        assertFalse(r.profileActive)
+        assertTrue(r.reason.contains("すでに節電の値"))
     }
 
     @Test fun lowLevelWithAutoSavingNotApplied_doesNotClaimActive() {
