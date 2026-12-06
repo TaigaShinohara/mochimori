@@ -23,8 +23,8 @@ android {
         applicationId = "com.taigashinohara.mochimori"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.4.5"
+        versionCode = 39
+        versionName = "0.4.6"
     }
 
     signingConfigs {
