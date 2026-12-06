@@ -17,19 +17,23 @@ standard"）のもち守り実装。正本はこのファイル。
 - テスト本体: `app/src/test/java/com/taigashinohara/mochimori/MainActivityScreenTest.kt`
 - ゴールデン画像: `app/src/test/snapshots/images/`（Roborazzi 既定）
 
-### カバー画面（スクリーンショット 4 件）
+### カバー画面（スクリーンショット 5 件）
 
 | テスト | 画面 | 守るもの |
 |---|---|---|
 | `onboardingEntry_rendersNonBlank` | オンボーディング入口（1 ページ目） | 初回起動の入口が真っ白でないこと |
 | `homeScreen_rendersNonBlank` | ホーム（起動直後） | 顔スロット（weight 駆動）が高さ 0 に潰れていないこと＝v0.3.19/20 の真っ白障害の形 |
-| `rulesScreen_rendersNonBlank` | ルール画面 | タブ遷移先の表示 |
+| `settingsScreen_rendersNonBlank` | 設定画面（旧ルール画面、v0.4.8 で押し込み画面化） | ツールバーの歯車からの遷移先の表示 |
+| `statusScreen_rendersNonBlank` | ステータス画面（v0.4.8 新設） | レベル帯からの遷移先の表示（貯金とバッジ一覧） |
 | `tipsScreen_rendersNonBlank` | コツ画面 | タブ遷移先の表示 |
 
-### Robolectric スモーク（遷移・ロジック 2 件）
+### Robolectric スモーク（遷移・ロジック 3 件）
 
-- `tabSwitching_showsEachScreen`：ホーム→ルール→コツ→ホームの
-  タブ切替で各画面の見出しが出ること。
+- `tabSwitching_showsEachScreen`：ホーム→コツ→ホームのタブ切替で
+  各画面の見出しが出ること、下部ナビの目的地が2つであること。
+- `pushedScreens_openAndReturnHome`：歯車で設定が開くこと、
+  レベル帯でステータスが開くこと、押し込み画面では下部ナビが
+  隠れること、ホームへ戻れること（v0.4.8）。
 - `onboardingFlow_pagesAdvanceAndFinish`：「次へ」×2→「あとで」で
   ページが進み、ホームへ着地し、`onboarding_done` が保存され、
   ボトムナビが戻ること。
@@ -41,7 +45,7 @@ standard"）のもち守り実装。正本はこのファイル。
 微細な揺らぎを吸収する。真っ白画面は約 100% の差分になる）。
 
 既存の純粋ロジックテスト（143 件）は従来どおり別枠で数える。
-この画面テスト 6 件はそれに加わる分。
+この画面テストはそれに加わる分（v0.4.8 時点で 9 件）。
 
 ## 実行方法
 
