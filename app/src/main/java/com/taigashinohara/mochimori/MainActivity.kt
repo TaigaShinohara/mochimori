@@ -325,6 +325,20 @@ import kotlin.math.roundToLong
  * fold group, so the badges have exactly one home). Pushed
  * screens hide the Navigation Bar and carry a toolbar back arrow
  * home. Screen indices: 0 home, 1 settings, 2 tips, 3 status.
+ * v0.4.9: noise-removal audit round 2 at the user's instruction
+ * (「見守り中の表示は不要。それ以外も色々整備して」); the audit is
+ * docs/NOISE_REVIEW_v0.4.8.md (88 items inventoried, noise 4.5% ->
+ * 0%). Display-level cuts only — no function, judgement, item or
+ * permission changes: home's standing state title line is removed
+ * in every state (the face, the percent line and the checklist
+ * already carry the state; the reason line and the fix action —
+ * the parts that change what the user does next — stay), the
+ * status heading drops its repeated （推定） (the total line keeps
+ * it, next to the number), badge rows show the name only (the
+ * medal disc carries the level number), and the numbers fold
+ * loses the 「いまの数値」 heading over its one self-describing
+ * line. BatteryJudge.title is unchanged: it remains the widget
+ * label's and the spoken status's source.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -1008,16 +1022,17 @@ class MainActivity : AppCompatActivity() {
         )
         percentLabel.tag = "home:percent"
         col.addView(percentLabel)
-        val accent = when (result.state) {
-            BatteryJudge.State.SAVING, BatteryJudge.State.CHARGING -> colorCool
-            BatteryJudge.State.EMERGENCY -> colorError
-            BatteryJudge.State.UNKNOWN -> colorOnSurfaceVariant
-            BatteryJudge.State.NOT_SAVING -> colorWarning
-        }
-        col.addView(label(result.title, taHeadline, literalColor = accent).apply {
-            tag = "home:status"
-            setPadding(0, dp(4), 0, 0)
-        })
+        // v0.4.9 (noise audit round 2, docs/NOISE_REVIEW_v0.4.8.md
+        // W2): the standing state TITLE line is gone — in every
+        // state it restated what the face (liquid colour, mouth,
+        // flames, bolt), the percent line and the checklist already
+        // carry, and the user named its quietest form directly
+        // (「見守り中の表示は不要」). What remains is exactly the
+        // part that changes what the user does next: the reason
+        // line below (when the state carries one) and the state's
+        // fix action. BatteryJudge.title itself is unchanged — it
+        // is still the widget label's and the spoken status's
+        // source (DESIGN §9).
         if (result.reason.isNotEmpty()) {
             col.addView(label(result.reason, taBodyLarge, literalColor = colorOnSurface))
         }
@@ -1267,7 +1282,11 @@ class MainActivity : AppCompatActivity() {
                     openUsageAccessSettings()
                 }.apply { tag = "home:usageAccess" })
             }
-            lowerCol.addView(foldHeading("いまの数値"))
+            // v0.4.9 (noise audit round 2, W8): no heading over
+            // this line — it was the only one-line group, and the
+            // line names its own values with units （温度 ○℃ ・
+            // 明るさ ○/255 ・ 電圧 ○V), so the heading carried
+            // nothing the line does not.
             lowerCol.addView(label(numbersText, taBodySmall, literalColor = colorOnSurfaceVariant))
         }
         col.addView(lowerCol, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1364,7 +1383,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
         }
-        col.addView(label("節電の貯金（推定）", taTitleLarge, literalColor = colorOnSurface, center = false))
+        // v0.4.9 (noise audit round 2, W11): the heading no longer
+        // repeats （推定） — the estimate label's one home is the
+        // total line directly below, next to the number itself.
+        col.addView(label("節電の貯金", taTitleLarge, literalColor = colorOnSurface, center = false))
         val total = label(
             "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
             taBodyLarge, literalColor = colorOnSurface, center = false,
@@ -1493,7 +1515,11 @@ class MainActivity : AppCompatActivity() {
         }
         texts.addView(
             label(
-                "Lv${def.level} ${def.name}", taTitleSmall,
+                // v0.4.9 (noise audit round 2, I20): the name only —
+                // the medal disc beside it already carries the level
+                // number as a figure. The spoken description below
+                // still names the level in full.
+                def.name, taTitleSmall,
                 literalColor = if (earned) colorOnSurface else colorOnSurfaceVariant,
                 center = false,
             ).apply { setPadding(0, 0, 0, 0) },
