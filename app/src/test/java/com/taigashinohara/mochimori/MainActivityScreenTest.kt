@@ -210,6 +210,30 @@ class MainActivityScreenTest {
     }
 
     @Test
+    fun onboardingAllowPath_requestsNotificationPermission() {
+        // Audit H-2 / test gap T-4: the primary 「許可する」 path must
+        // ask for the notification permission too — it used to skip
+        // the request entirely, so on Android 13+ no battery
+        // notification ever arrived for users who pressed it.
+        shadowOf(RuntimeEnvironment.getApplication())
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val activity = launch(onboardingDone = false)
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "許可のお願い")
+        clickButton(activity, "許可する")
+        val requested = shadowOf(activity).lastRequestedPermission
+        assertTrue("notification permission must be requested", requested != null)
+        assertTrue(
+            "POST_NOTIFICATIONS must be among the requested permissions",
+            requested!!.requestedPermissions.contains(android.Manifest.permission.POST_NOTIFICATIONS),
+        )
+        val done = UserRules.read(RuntimeEnvironment.getApplication())
+            .getBoolean("onboarding_done", false)
+        assertEquals("onboarding_done must be persisted", true, done)
+    }
+
+    @Test
     fun onboardingFlow_pagesAdvanceAndFinish() {
         val activity = launch(onboardingDone = false)
         assertNonBlank(activity, "何もしなくても、電池が持つ。")

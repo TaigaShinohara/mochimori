@@ -319,6 +319,11 @@ class MainActivity : AppCompatActivity() {
     private var normalChecklistOpen = false
     private var limitChecklistOpen = false
     private var onboardingPage = 0
+    /** Set by the onboarding 「許可する」 path: the WRITE_SETTINGS grant
+     *  screen opens only after the notification-permission step has
+     *  resolved (audit H-2) — launching it immediately would cover the
+     *  permission dialog before the user can answer it. */
+    private var pendingWriteSettingsRequest = false
     private var syncingNav = false
     private var batteryReceiverRegistered = false
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -350,6 +355,7 @@ class MainActivity : AppCompatActivity() {
     // gap, one card padding, one primary-action gap for every screen, so all
     // screens breathe at the same rhythm. See docs/DESIGN_REVIEW_v0.3.0.md.
     private companion object {
+        const val NOTIFICATION_PERMISSION_REQUEST = 42
         const val PAGE_PAD_H = 20
         const val CARD_GAP = 12
         const val CARD_PAD_H = 16
@@ -752,8 +758,16 @@ class MainActivity : AppCompatActivity() {
                 col.addView(label("許可しなくても、見るだけなら使えます", taBodySmall, literalColor = colorOnSurfaceVariant))
                 col.addView(progressDots(2))
                 col.addView(primaryButton("許可する") {
-                    finishOnboarding(askNotifications = false)
-                    requestWriteSettings()
+                    // Audit H-2: this path used to skip the
+                    // notification permission entirely (askNotifications
+                    // = false), so users who pressed the primary button
+                    // never saw the dialog on Android 13+ and no battery
+                    // notification ever arrived. Ask for notifications
+                    // first; the write-settings screen follows once that
+                    // step resolves (see finishOnboarding /
+                    // onRequestPermissionsResult).
+                    pendingWriteSettingsRequest = true
+                    finishOnboarding(askNotifications = true)
                 })
                 col.addView(textButton("あとで") { finishOnboarding() })
             }
@@ -792,11 +806,32 @@ class MainActivity : AppCompatActivity() {
     private fun finishOnboarding(askNotifications: Boolean = true) {
         prefs.edit().putBoolean("onboarding_done", true).apply()
         BatteryCheckReceiver.check(this)
-        if (askNotifications) requestNotificationPermission()
+        val dialogLaunched = askNotifications && requestNotificationPermission()
         bottomNav.visibility = View.VISIBLE
         // Auto-saving starts ON, so the ~15-min interval note is due now (R-8).
         if (prefs.getBoolean("auto_saving", true)) showIntervalNoteOnce()
         showScreen(0)
+        // 「許可する」 path (audit H-2): when no permission dialog was
+        // launched (already granted, or pre-Android 13), the
+        // write-settings screen can open right away; otherwise it
+        // follows from onRequestPermissionsResult so the two system
+        // surfaces never cover each other.
+        if (pendingWriteSettingsRequest && !dialogLaunched) {
+            pendingWriteSettingsRequest = false
+            requestWriteSettings()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST && pendingWriteSettingsRequest) {
+            pendingWriteSettingsRequest = false
+            requestWriteSettings()
+        }
     }
 
     /**
@@ -811,12 +846,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestNotificationPermission() {
+    /** Returns true when a system permission dialog was launched. */
+    private fun requestNotificationPermission(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST,
+            )
+            return true
         }
+        return false
     }
 
     private fun requestWriteSettings() {
