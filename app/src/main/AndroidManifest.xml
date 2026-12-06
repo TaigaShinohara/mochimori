@@ -1,13 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Only the write-settings capability is used (via the system grant
          screen). No accessibility, no WRITE_SECURE_SETTINGS, no device admin.
          VIBRATE (v0.3.5, at the user's request) is a normal permission — no
-         dialog — used only for the face's motion-synced haptic feedback. -->
+         dialog — used only for the face's motion-synced haptic feedback.
+         PACKAGE_USAGE_STATS (v0.4.6) is a special access the user grants
+         once on the system's usage-access screen; it only feeds the
+         per-app foreground-time view and is never sent anywhere. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".MochiApp"

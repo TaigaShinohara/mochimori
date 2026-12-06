@@ -1135,10 +1135,10 @@ class MainActivity : AppCompatActivity() {
             // Measured whole-device usage over the last 24 hours
             // (v0.4.5, audit M-2's minimal form): a sum of the
             // recorded history's discharging drops, labelled as
-            // measured. Per-app usage is NOT shown — it needs the
-            // usage-stats permission this app does not take
-            // (DESIGN §23.5). The line is omitted until the history
-            // can support it, like every other honest gap here.
+            // measured. The per-app companion (foreground time,
+            // v0.4.6) is its own group just below. The line is
+            // omitted until the history can support it, like every
+            // other honest gap here.
             val usageText = BatteryPace.drainedPercentInWindow(
                 BatteryHistory.load(this), System.currentTimeMillis(),
             )?.let { "直近24時間で ${it}% 使用（実測）" }
@@ -1148,6 +1148,44 @@ class MainActivity : AppCompatActivity() {
                 timeAndHealth.forEach { line ->
                     lowerCol.addView(label(line, taBodySmall, literalColor = colorOnSurfaceVariant))
                 }
+            }
+            // Per-app usage (v0.4.6, audit M-2's deferred half —
+            // the user chose to add it, DESIGN §23.5): what the
+            // platform reports per app is foreground TIME, never
+            // battery drain, so the heading and the rows say
+            // exactly that and nothing stronger. Without the
+            // usage-access grant the group shows only the honest
+            // doorway — one explanatory line and the button into
+            // the system settings — never rows dressed up as data.
+            // A granted-but-empty read (no records in the window,
+            // or access revoked since) says so in one line.
+            lowerCol.addView(foldHeading("よく使ったアプリ（直近24時間の使用時間）"))
+            if (AppUsageReader.hasAccess(this)) {
+                val topApps = AppUsage.topUsed(
+                    AppUsageReader.read(this, System.currentTimeMillis()),
+                    exclude = setOf(packageName),
+                )
+                if (topApps.isEmpty()) {
+                    lowerCol.addView(label(
+                        "この24時間の使用記録はありません",
+                        taBodySmall, literalColor = colorOnSurfaceVariant,
+                    ))
+                } else {
+                    topApps.forEach { entry ->
+                        lowerCol.addView(label(
+                            "${AppUsageReader.appLabel(this, entry.packageName)}　${AppUsage.formatForeground(entry.foregroundMs)}",
+                            taBodySmall, literalColor = colorOnSurfaceVariant,
+                        ))
+                    }
+                }
+            } else {
+                lowerCol.addView(label(
+                    "アプリごとの使用時間は、端末の「使用状況へのアクセス」を許可すると見られます",
+                    taBodySmall, literalColor = colorOnSurfaceVariant,
+                ))
+                lowerCol.addView(textButton("使用状況へのアクセスを設定") {
+                    openUsageAccessSettings()
+                }.apply { tag = "home:usageAccess" })
             }
             lowerCol.addView(foldHeading("いまの数値"))
             lowerCol.addView(label(numbersText, taBodySmall, literalColor = colorOnSurfaceVariant))
@@ -1166,6 +1204,19 @@ class MainActivity : AppCompatActivity() {
             showScreen(currentScreen)
         } else requestWriteSettings()
     }.apply { tag = "profile:restore" }
+
+    /** Into the system's 「使用状況へのアクセス」 screen, where the
+     *  user grants (or revokes) PACKAGE_USAGE_STATS for this app
+     *  (v0.4.6). There is no runtime dialog for this access; the
+     *  settings screen IS the consent flow. Falls back to the
+     *  general settings on builds that lack the dedicated screen. */
+    private fun openUsageAccessSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
 
     private fun openBatterySaverSettings() {
         try {
