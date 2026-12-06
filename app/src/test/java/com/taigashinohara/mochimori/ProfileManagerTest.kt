@@ -47,8 +47,52 @@ class ProfileManagerTest {
         settings.values[timeout] = 10_000
         assertTrue(session().apply())
         assertTrue(settings.writes.isEmpty())
+        // Audit M-3: nothing was changed, so the session must not
+        // report ACTIVE (which the face renders as 「適用済み」).
+        assertEquals(ProfileManager.Status.ALREADY_SET, session().status())
         assertTrue(session().restore())
+        assertEquals(ProfileManager.Status.INACTIVE, session().status())
         assertEquals(mapOf(mode to 1, brightness to 20, timeout to 10_000), settings.values)
+    }
+
+    @Test fun alreadySetSessionStartsRealSessionWhenUserRaisesValue() {
+        settings.values[brightness] = 20
+        settings.values[mode] = 0
+        settings.values[timeout] = 10_000
+        assertTrue(session().apply())
+        assertEquals(ProfileManager.Status.ALREADY_SET, session().status())
+        // The user raises the brightness afterwards: the next apply
+        // must notice and start a real session (audit M-3).
+        settings.values[brightness] = 200
+        assertTrue(session().apply())
+        assertEquals(ProfileManager.Status.ACTIVE, session().status())
+        assertEquals(77, settings.values[brightness])
+        assertEquals(200, journal.getInt(brightness, -1))
+    }
+
+    @Test fun restoreWritesBackKeyThatBecameUnreadable() {
+        assertTrue(session().apply())
+        // The brightness key stops being readable, but writes still
+        // verify: restore writes the original back (audit M-4).
+        settings.values.remove(brightness)
+        assertTrue(session().restore())
+        assertEquals(180, settings.values[brightness])
+        assertEquals(ProfileManager.Status.INACTIVE, session().status())
+    }
+
+    @Test fun restoreGivesUpOnKeyThatStaysUnreadable() {
+        assertTrue(session().apply())
+        // Brightness can neither be read nor written any more; the
+        // restore must eventually give up on that key instead of
+        // wedging in RESTORE_PENDING forever (audit M-4).
+        settings.values.remove(brightness)
+        settings.fail = { key, _ -> key == brightness }
+        repeat(4) { assertFalse(session().restore()) }
+        assertEquals(ProfileManager.Status.RESTORE_PENDING, session().status())
+        assertTrue(session().restore())
+        assertEquals(ProfileManager.Status.INACTIVE, session().status())
+        // The timeout was restored normally on the first pass.
+        assertEquals(120_000, settings.values[timeout])
     }
 
     @Test fun manualChangesDuringSavingAreKept() {

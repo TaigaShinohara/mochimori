@@ -9,7 +9,14 @@ object ProfileManager {
     const val SAVER_TIMEOUT_MS = 15_000
     const val THRESHOLD_PERCENT = 30
 
-    enum class Status { INACTIVE, ACTIVE, USER_CHANGED, RESTORE_PENDING }
+    enum class Status {
+        INACTIVE, ACTIVE, USER_CHANGED, RESTORE_PENDING,
+        /** A session is recorded but it changed nothing: the values
+         *  were already at saver levels when apply ran (audit M-3).
+         *  Kept distinct from ACTIVE so no surface can claim the app
+         *  "applied" settings it never touched. */
+        ALREADY_SET,
+    }
 
     @Synchronized
     fun status(context: Context): Status = session(context).status()
@@ -116,16 +123,22 @@ object ProfileManager {
         fun status(): Status = when (phase()) {
             null -> Status.INACTIVE
             Phase.APPLYING, Phase.RESTORING -> Status.RESTORE_PENDING
-            Phase.ACTIVE -> if (originals().any { (setting, _) -> settings.read(setting.key) != setting.target }) {
-                Status.USER_CHANGED
-            } else {
-                Status.ACTIVE
+            Phase.ACTIVE -> when {
+                // No recorded originals means apply changed nothing:
+                // report ALREADY_SET, never ACTIVE (audit M-3).
+                originals().isEmpty() -> Status.ALREADY_SET
+                originals().any { (setting, _) -> settings.read(setting.key) != setting.target } ->
+                    Status.USER_CHANGED
+                else -> Status.ACTIVE
             }
         }
 
         fun apply(): Boolean {
             when (phase()) {
-                Phase.ACTIVE -> return status() == Status.ACTIVE
+                // A no-change session (ALREADY_SET) falls through and
+                // re-evaluates: the user may have raised a value since
+                // it was recorded, and then a real session must start.
+                Phase.ACTIVE -> if (originals().isNotEmpty()) return status() == Status.ACTIVE
                 Phase.APPLYING, Phase.RESTORING -> if (!restore()) return false
                 null -> Unit
             }
@@ -139,6 +152,14 @@ object ProfileManager {
                 }
                 val timeout = settings.read(Setting.TIMEOUT.key)
                 if (timeout != null && timeout > SAVER_TIMEOUT_MS) add(Setting.TIMEOUT to timeout)
+            }
+
+            if (changes.isEmpty()) {
+                // Nothing to change: the settings already sit at saver
+                // values. Record the session with no originals so the
+                // status reports ALREADY_SET — the app must not claim
+                // it applied settings it never touched (audit M-3).
+                return record(Phase.ACTIVE, emptyList())
             }
 
             // Persist the original values before any system write so an interrupted
@@ -168,19 +189,63 @@ object ProfileManager {
                 if (!record(Phase.RESTORING, owned.toList())) return false
             }
 
-            // Restore brightness before re-enabling adaptive brightness. Retain
-            // entries that cannot be verified and retry when the permission returns.
+            // Restore brightness before re-enabling adaptive brightness.
+            // An entry resolves when the value already reads back as
+            // the original, when writing the original verifies, or
+            // when the current value is no longer the one this app set
+            // (the user moved it; not ours to force back). Entries
+            // that cannot be verified stay in the journal and are
+            // retried when the permission returns.
+            //
+            // A key that cannot even be READ is the exception
+            // (audit M-4): it gets a write attempt, and if reads keep
+            // failing across MAX_UNREADABLE_ATTEMPTS restore passes
+            // the entry is given up and dropped — otherwise restore
+            // would wedge on it forever and 「復元待ち」 would never
+            // clear on such a device. Readable-but-unwritable entries
+            // (e.g. the permission is gone) are NOT given up: they
+            // keep retrying as before.
+            var unreadableFailed = false
             val outstanding = originals().sortedBy { (setting, _) -> setting == Setting.MODE }
                 .filter { (setting, original) ->
                     val current = settings.read(setting.key)
-                    current == null || (current == setting.target &&
-                        (!settings.canWrite() || !settings.write(setting.key, original)))
+                    when {
+                        current == original -> false
+                        current == null -> {
+                            val resolved = settings.canWrite() &&
+                                settings.write(setting.key, original)
+                            if (!resolved) unreadableFailed = true
+                            !resolved
+                        }
+                        current == setting.target ->
+                            !settings.canWrite() || !settings.write(setting.key, original)
+                        else -> false
+                    }
                 }
-            return if (outstanding.isEmpty()) journal.edit().clear().commit()
-            else {
-                record(Phase.RESTORING, outstanding)
-                false
+            if (outstanding.isEmpty()) return journal.edit().clear().commit()
+            val attempts = journal.getInt(KEY_UNREADABLE_ATTEMPTS, 0) +
+                if (unreadableFailed) 1 else 0
+            val kept = if (attempts >= MAX_UNREADABLE_ATTEMPTS) {
+                // Give up only on the entries that still cannot be read.
+                outstanding.filter { (setting, _) -> settings.read(setting.key) != null }
+            } else {
+                outstanding
             }
+            if (kept.isEmpty()) return journal.edit().clear().commit()
+            if (!record(Phase.RESTORING, kept)) return false
+            if (attempts > 0) {
+                // record() clears the journal; carry the counter over.
+                journal.edit().putInt(KEY_UNREADABLE_ATTEMPTS, attempts).commit()
+            }
+            return false
+        }
+
+        private companion object {
+            /** Journal key for the unreadable-entry give-up counter. */
+            const val KEY_UNREADABLE_ATTEMPTS = "restore_unreadable_attempts"
+
+            /** Restore passes after which an unreadable key is dropped. */
+            const val MAX_UNREADABLE_ATTEMPTS = 5
         }
     }
 }
