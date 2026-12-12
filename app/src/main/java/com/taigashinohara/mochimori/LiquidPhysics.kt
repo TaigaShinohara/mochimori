@@ -182,7 +182,8 @@ class LiquidPhysics(
             return
         }
 
-        val dx = 1f / cols
+        val invDx = cols.toFloat()
+        val invCols = 1f / cols
         // Sub-step for strict CFL stability even during violent shakes
         val subSteps = max(2, (dt / 0.0035f).toInt() + 1).coerceAtMost(14)
         val subDt = dt / subSteps
@@ -205,27 +206,30 @@ class LiquidPhysics(
         }
 
         // Gentle ambient wave excitation so calm/hot states stay alive even on a flat table
-        val ambientDrive = when {
-            liveliness <= 0.01f -> 0f
-            else -> (0.14f + 0.52f * liveliness * liveliness)
-        }
+        val ambientDrive = if (liveliness <= 0.01f) 0f else (0.14f + 0.52f * liveliness * liveliness)
         val waveFreq = 1.6f + 2.4f * liveliness
+        // Hoist loop-invariant math out of the sub-step loop
+        val ambient = if (ambientDrive == 0f) 0f else ambientDrive * sin((clock * waveFreq).toDouble()).toFloat()
+        val totalDriveX = totalForceX + ambient
+        val damp = (2.15f - 0.45f * liveliness).coerceAtLeast(1.4f)
+        val dampFactor = (1f - damp * subDt).coerceAtLeast(0f)
+        val impactScale = 0.45f + 0.55f * liveliness
+        val jetImpulseGain = 4.8f * subDt * 18f
+        val fluxDtScale = invDx * subDt
+        val targetSum = fillLevel * cols
+        val jetGravDt = (10.5f / max(0.8f, aspect)) * subDt
+        val backRate = min(1f, subDt * 6.8f)
 
         var peakImpact = 0f
         repeat(subSteps) {
             // 1. Update face velocities u[1..cols-1] from pressure gradient + external force
-            val ambient = ambientDrive * sin((clock * waveFreq).toDouble()).toFloat()
             for (i in 1 until cols) {
                 val hL = h[i - 1]
                 val hR = h[i]
-                val avgH = 0.5f * (hL + hR)
-                if (avgH > 0.008f) {
-                    val dhdx = (hR - hL) / dx
-                    val waveAccel = -WAVE_C_SQ * dhdx + totalForceX + ambient
-                    var nu = u[i] + waveAccel * subDt
-                    // Viscous damping (slightly lighter when lively so waves slosh longer)
-                    val damp = (2.15f - 0.45f * liveliness).coerceAtLeast(1.4f)
-                    nu *= (1f - damp * subDt).coerceAtLeast(0f)
+                if (0.5f * (hL + hR) > 0.008f) {
+                    val dhdx = (hR - hL) * invDx
+                    val waveAccel = -WAVE_C_SQ * dhdx + totalDriveX
+                    val nu = (u[i] + waveAccel * subDt) * dampFactor
                     u[i] = nu.coerceIn(-MAX_U, MAX_U)
                 } else {
                     u[i] *= 0.85f
@@ -240,19 +244,19 @@ class LiquidPhysics(
             val rightSlam = max(0f, u[cols - 1] * 0.6f + u[cols - 2] * 0.4f)
 
             if (leftSlam > IMPACT_THRESH && h[0] > 0.04f) {
-                val intensity = ((leftSlam - IMPACT_THRESH) / 1.45f).coerceIn(0f, 1.5f) * (0.45f + 0.55f * liveliness)
+                val intensity = ((leftSlam - IMPACT_THRESH) / 1.45f).coerceIn(0f, 1.5f) * impactScale
                 if (intensity > peakImpact) peakImpact = intensity
                 // Convert horizontal impact into upward wall crest jet velocity
-                leftJetVel += intensity * 4.8f * subDt * 18f
+                leftJetVel += intensity * jetImpulseGain
                 if (leftSplashCool <= 0f && intensity > 0.14f) {
                     spawnWallSplash(isRightWall = false, intensity = intensity, aspect = aspect)
                     leftSplashCool = (0.11f - 0.05f * min(1f, intensity)).coerceAtLeast(0.055f)
                 }
             }
             if (rightSlam > IMPACT_THRESH && h[cols - 1] > 0.04f) {
-                val intensity = ((rightSlam - IMPACT_THRESH) / 1.45f).coerceIn(0f, 1.5f) * (0.45f + 0.55f * liveliness)
+                val intensity = ((rightSlam - IMPACT_THRESH) / 1.45f).coerceIn(0f, 1.5f) * impactScale
                 if (intensity > peakImpact) peakImpact = intensity
-                rightJetVel += intensity * 4.8f * subDt * 18f
+                rightJetVel += intensity * jetImpulseGain
                 if (rightSplashCool <= 0f && intensity > 0.14f) {
                     spawnWallSplash(isRightWall = true, intensity = intensity, aspect = aspect)
                     rightSplashCool = (0.11f - 0.05f * min(1f, intensity)).coerceAtLeast(0.055f)
@@ -264,13 +268,14 @@ class LiquidPhysics(
             flux[cols] = 0f
             for (i in 1 until cols) {
                 val ui = u[i]
-                val hUp = if (ui >= 0f) h[i - 1] else h[i]
-                val hMid = 0.5f * (h[i - 1] + h[i])
-                val hFace = hUp * 0.65f + hMid * 0.35f
+                val hL = h[i - 1]
+                val hR = h[i]
+                val hUp = if (ui >= 0f) hL else hR
+                val hFace = hUp * 0.65f + (hL + hR) * 0.175f
                 flux[i] = ui * hFace
             }
             for (i in 0 until cols) {
-                val nh = h[i] - (flux[i + 1] - flux[i]) / dx * subDt
+                val nh = h[i] - (flux[i + 1] - flux[i]) * fluxDtScale
                 hTmp[i] = nh.coerceIn(0f, 1.28f)
             }
 
@@ -278,15 +283,15 @@ class LiquidPhysics(
             var sum = 0f
             val smooth = 0.06f
             for (i in 0 until cols) {
-                val l = hTmp[max(0, i - 1)]
-                val r = hTmp[min(cols - 1, i + 1)]
-                val s = hTmp[i] + smooth * (0.5f * (l + r) - hTmp[i])
-                h[i] = s.coerceIn(0f, 1.22f)
-                sum += h[i]
+                val l = hTmp[if (i > 0) i - 1 else 0]
+                val r = hTmp[if (i < cols - 1) i + 1 else cols - 1]
+                val cur = hTmp[i]
+                val s = (cur + smooth * (0.5f * (l + r) - cur)).coerceIn(0f, 1.22f)
+                h[i] = s
+                sum += s
             }
-            val targetSum = fillLevel * cols
             if (sum > 0.001f) {
-                val corr = (targetSum - sum) / cols
+                val corr = (targetSum - sum) * invCols
                 for (i in 0 until cols) {
                     h[i] = (h[i] + corr).coerceIn(0f, 1.22f)
                 }
@@ -303,8 +308,7 @@ class LiquidPhysics(
             }
 
             // 6. Wall crest jet ballistic integration (rises up wall, arcs back down)
-            val jetGrav = 10.5f / max(0.8f, aspect)
-            leftJetVel -= jetGrav * subDt
+            leftJetVel -= jetGravDt
             leftJetH += leftJetVel * subDt
             if (leftJetH <= 0f) {
                 leftJetH = 0f
@@ -313,7 +317,7 @@ class LiquidPhysics(
                 leftJetH = 0.34f
                 leftJetVel *= -0.25f
             }
-            rightJetVel -= jetGrav * subDt
+            rightJetVel -= jetGravDt
             rightJetH += rightJetVel * subDt
             if (rightJetH <= 0f) {
                 rightJetH = 0f
@@ -324,7 +328,6 @@ class LiquidPhysics(
             }
 
             // 7. Lagged back-surface height field for 2.5D depth
-            val backRate = min(1f, subDt * 6.8f)
             for (i in 0 until cols) {
                 backH[i] += (h[i] - backH[i]) * backRate
             }
@@ -445,7 +448,13 @@ class LiquidPhysics(
         d.life = 0f
     }
 
-    private fun acquireDrop(): Drop? = drops.firstOrNull { !it.active }
+    private fun acquireDrop(): Drop? {
+        for (i in drops.indices) {
+            val d = drops[i]
+            if (!d.active) return d
+        }
+        return null
+    }
 
     private fun stepDrops(dt: Float, tiltRad: Float, aspect: Float) {
         val g = 3.8f / max(0.8f, aspect * 0.72f)

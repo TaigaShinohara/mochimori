@@ -1,6 +1,7 @@
 package com.taigashinohara.mochimori
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 
 /**
  * App entry point.
@@ -16,4 +17,16 @@ import android.app.Application
  * now uses it as designed, on every device. See
  * docs/GLASS_REVIEW_v0.3.8.md.
  */
-class MochiApp : Application()
+class MochiApp : Application() {
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            DioramaArt.clearCache()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        DioramaArt.clearCache()
+    }
+}

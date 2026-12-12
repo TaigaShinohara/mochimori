@@ -261,7 +261,7 @@ object WidgetFaceRenderer {
             DioramaArt.flamePart(dio.flame)?.let { part ->
                 drawFlames(canvas, res, part, dio.flame, body)
             }
-            for (obj in HeatScene.CoolObject.values()) {
+            for (obj in COOL_OBJECTS) {
                 if (obj !in scene.objects) continue
                 val a = objectAnchor(obj)
                 val s = bodyW * 0.26f
@@ -360,16 +360,15 @@ object WidgetFaceRenderer {
             val depthH = win.width() * 0.065f
             val climbMax = u(2.0f)
 
-            val steps = 28
+            val steps = LIQUID_STEPS
             val xs = FloatArray(steps + 1)
             val fy = FloatArray(steps + 1)
             val by = FloatArray(steps + 1)
             for (i in 0..steps) {
                 val t = i / steps.toFloat()
-                val x = win.left + win.width() * t
-                val dx = x - win.left
-                val climb = -climbMax * exp((-min(t, 1f - t) / 0.06f).toDouble()).toFloat()
-                xs[i] = x
+                val dx = win.width() * t
+                val climb = -climbMax * LIQUID_CLIMB_EXP[i]
+                xs[i] = win.left + dx
                 fy[i] = baseY +
                     baseAmp * sin((dx * kf1 - phase0).toDouble()).toFloat() +
                     baseAmp * 0.45f * sin((dx * kf2 + phase0 * 0.63f + 1.7f).toDouble()).toFloat() + climb
@@ -451,7 +450,7 @@ object WidgetFaceRenderer {
                 val fillCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.45f)
                 val rimCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.86f)
                 stroke.strokeWidth = maxOf(u(0.7f), 0.7f)
-                val seeds = floatArrayOf(0.11f, 0.53f, 0.83f, 0.31f, 0.67f, 0.23f, 0.97f, 0.41f, 0.19f, 0.73f, 0.59f, 0.37f)
+                val seeds = BUBBLE_SEEDS
                 val count = when (kind) {
                     Kind.HOT -> 12
                     Kind.CHARGING -> 8
@@ -548,7 +547,7 @@ object WidgetFaceRenderer {
             }
         }
         if (scene != null && scene.objects.isNotEmpty()) {
-            for (obj in HeatScene.CoolObject.values()) {
+            for (obj in COOL_OBJECTS) {
                 if (obj !in scene.objects) continue
                 val seat = DioramaArt.COOL_PROP_SEATS[obj] ?: continue
                 if (seat.layer != layer) continue
@@ -620,4 +619,13 @@ object WidgetFaceRenderer {
     )
     private val FLAME_COUNTS = intArrayOf(0, 3, 5, 7)
     private val FLAME_SCALES = floatArrayOf(0f, 0.55f, 0.8f, 1.05f)
+    private const val LIQUID_STEPS = 28
+    private val LIQUID_CLIMB_EXP = FloatArray(LIQUID_STEPS + 1) { i ->
+        val t = i / LIQUID_STEPS.toFloat()
+        exp((-min(t, 1f - t) / 0.06f).toDouble()).toFloat()
+    }
+    private val BUBBLE_SEEDS = floatArrayOf(
+        0.11f, 0.53f, 0.83f, 0.31f, 0.67f, 0.23f, 0.97f, 0.41f, 0.19f, 0.73f, 0.59f, 0.37f,
+    )
+    private val COOL_OBJECTS = HeatScene.CoolObject.values()
 }

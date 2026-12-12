@@ -35,28 +35,43 @@ import java.util.Date
  */
 object WidgetUpdater {
 
-    fun updateAll(context: Context) {
+    private class PreparedUpdate(
+        val faceBitmap: android.graphics.Bitmap,
+        val percentText: String,
+        val contentDescription: String,
+        val updatedText: String,
+        val launchIntent: PendingIntent,
+    )
+
+    fun updateAll(context: Context, snapshot: BatterySnapshot? = null) {
         val mgr = AppWidgetManager.getInstance(context) ?: return
         val ids = mgr.getAppWidgetIds(ComponentName(context, MochiWidgetProvider::class.java))
-        for (id in ids) updateOne(context, mgr, id)
+        if (ids.isEmpty()) return
+        val prepared = prepare(context, snapshot ?: BatterySnapshot.read(context))
+        for (id in ids) applyPrepared(context, mgr, id, prepared)
     }
 
     fun updateOne(context: Context, mgr: AppWidgetManager, appWidgetId: Int) {
+        val prepared = prepare(context, BatterySnapshot.read(context))
+        applyPrepared(context, mgr, appWidgetId, prepared)
+    }
+
+    private fun prepare(context: Context, snap: BatterySnapshot): PreparedUpdate {
         val prefs = UserRules.read(context)
-        val snap = BatterySnapshot.read(context)
+        val autoSaving = prefs.getBoolean("auto_saving", true)
         // The checklist reads come first: the judge's brightness
         // verdict needs the brightness mode from the same reads
         // (audit M-1), so both judgements below share one input.
         val checklistInput = ChecklistReader.read(
             context, snap,
-            autoSavingEnabled = prefs.getBoolean("auto_saving", true),
+            autoSavingEnabled = autoSaving,
         )
         val result = BatteryJudge.judge(
             BatteryJudge.Input(
                 levelPercent = snap.levelPercent,
                 tempC = if (snap.tempKnown) snap.tempC else 0f,
                 brightness = snap.brightness,
-                autoSavingEnabled = prefs.getBoolean("auto_saving", true),
+                autoSavingEnabled = autoSaving,
                 saverThresholdPercent = ProfileManager.THRESHOLD_PERCENT,
                 charging = snap.charging,
                 profileStatus = ProfileManager.status(context),
@@ -74,21 +89,8 @@ object WidgetUpdater {
         val normalEntries = SavingChecklist.evaluateNormal(checklistInput)
         val scene = HeatScene.of(normalEntries, charging = snap.charging)
         val spokenStatus = spokenStatusText(result, snap.isHot)
-        val views = RemoteViews(context.packageName, R.layout.widget_mochi)
-        views.setImageViewBitmap(
-            R.id.widget_face,
-            WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene),
-        )
-        views.setTextViewText(
-            R.id.widget_percent,
-            if (snap.levelKnown) "${snap.levelPercent}%" else "--%",
-        )
         val updateTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
         val levelText = if (snap.levelKnown) "残量 ${snap.levelPercent}%" else "残量を確認中"
-        views.setContentDescription(R.id.widget_root, "$levelText、$spokenStatus、$updateTime 更新")
-        views.setTextViewText(R.id.widget_updated, "$updateTime 更新")
-        val height = mgr.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-        views.setViewVisibility(R.id.widget_updated, if (height >= 150) View.VISIBLE else View.GONE)
         // Tap anywhere on the widget opens the app's home screen.
         val launch = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -97,7 +99,29 @@ object WidgetUpdater {
             context, 0, launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        views.setOnClickPendingIntent(R.id.widget_root, pi)
+        return PreparedUpdate(
+            faceBitmap = WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene),
+            percentText = if (snap.levelKnown) "${snap.levelPercent}%" else "--%",
+            contentDescription = "$levelText、$spokenStatus、$updateTime 更新",
+            updatedText = "$updateTime 更新",
+            launchIntent = pi,
+        )
+    }
+
+    private fun applyPrepared(
+        context: Context,
+        mgr: AppWidgetManager,
+        appWidgetId: Int,
+        prepared: PreparedUpdate,
+    ) {
+        val views = RemoteViews(context.packageName, R.layout.widget_mochi)
+        views.setImageViewBitmap(R.id.widget_face, prepared.faceBitmap)
+        views.setTextViewText(R.id.widget_percent, prepared.percentText)
+        views.setContentDescription(R.id.widget_root, prepared.contentDescription)
+        views.setTextViewText(R.id.widget_updated, prepared.updatedText)
+        val height = mgr.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        views.setViewVisibility(R.id.widget_updated, if (height >= 150) View.VISIBLE else View.GONE)
+        views.setOnClickPendingIntent(R.id.widget_root, prepared.launchIntent)
         mgr.updateAppWidget(appWidgetId, views)
     }
 

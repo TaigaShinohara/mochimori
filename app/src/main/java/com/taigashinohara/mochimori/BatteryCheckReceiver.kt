@@ -38,8 +38,8 @@ class BatteryCheckReceiver : BroadcastReceiver() {
                 SavingsTracker.tick(context, snapshot)
                 if (snapshot.levelKnown) updateAlerts(context, prefs, snapshot)
             }
-            // Render after applying or restoring settings.
-            WidgetUpdater.updateAll(context)
+            // Render after applying or restoring settings, reusing the snapshot already read.
+            WidgetUpdater.updateAll(context, snapshot)
         }
 
         private fun updateAlerts(
@@ -78,24 +78,25 @@ class BatteryCheckReceiver : BroadcastReceiver() {
                     state = state,
                 ),
             )
+            var editor: SharedPreferences.Editor? = null
+            fun edit(): SharedPreferences.Editor = editor ?: delivery.edit().also { editor = it }
             if (plan.clear80Session) {
-                delivery.edit().putBoolean("notified_80_session", false).apply()
+                edit().putBoolean("notified_80_session", false)
             }
             if (plan.notify80 && Notifier.notifyCharge80(context, snap.levelPercent)) {
-                delivery.edit().putBoolean("notified_80_session", true).apply()
+                edit().putBoolean("notified_80_session", true)
             }
             val notSent = plan.level.toNotify.filterNot { threshold ->
                 Notifier.notifyLevel(context, threshold, snap.levelPercent)
             }.toSet()
             val fired = plan.level.firedAfter - notSent
             if (fired != state.levelFired) {
-                delivery.edit()
-                    .putStringSet(PREF_LEVEL_ALERT_FIRED, fired.map { it.toString() }.toSet())
-                    .apply()
+                edit().putStringSet(PREF_LEVEL_ALERT_FIRED, fired.map { it.toString() }.toSet())
             }
             if (plan.notifyHeat && Notifier.notifyHeat(context, snap.tempC)) {
-                delivery.edit().putLong("last_heat_notify_ms", now).apply()
+                edit().putLong("last_heat_notify_ms", now)
             }
+            editor?.apply()
         }
 
         fun schedule(context: Context) {

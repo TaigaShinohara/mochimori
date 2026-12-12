@@ -248,24 +248,29 @@ class BatteryFaceView @JvmOverloads constructor(
 
     var saving: Boolean = true
         set(value) {
+            if (field == value) return
             field = value
             onStateChanged()
         }
     /** Charging face: cool colours + the bolt (the only state with a bolt). */
     var charging: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             onStateChanged()
         }
     /** Unknown state: neutral grey face, never a guessed verdict (R7). */
     var unknownState: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             onStateChanged()
         }
     var levelPercent: Int = 80
         set(value) {
-            field = value.coerceIn(0, 100)
+            val clamped = value.coerceIn(0, 100)
+            if (field == clamped) return
+            field = clamped
             liquidSim.setFillLevel(field / 100f)
             updateDescription()
             invalidate()
@@ -287,6 +292,7 @@ class BatteryFaceView @JvmOverloads constructor(
      */
     var heatScene: HeatScene.Scene? = null
         set(value) {
+            if (field == value) return
             field = value
             if (INTEGRATED_STAGE && lastW > 0 && lastH > 0) {
                 val spec = DioramaArt.stageSpec(currentDecision(currentKind()).stageBase)
@@ -440,13 +446,17 @@ class BatteryFaceView @JvmOverloads constructor(
 
         val kind = targetKind
         val heatActivity = heatScene?.takeIf { it.heat != null }?.particleActivity
-        val (bubbleCount, bubbleRate) = when {
-            kind == FaceKind.UNKNOWN -> 0 to 0f
-            kind != FaceKind.CHARGING && heatActivity != null ->
-                heatBubbleCount(heatActivity) to (0.35f + 1.05f * heatActivity)
-            kind == FaceKind.HOT -> BUBBLE_COUNTS[0] to 1.4f
-            kind == FaceKind.CHARGING -> BUBBLE_COUNTS[1] to 0.9f
-            else -> BUBBLE_COUNTS[2] to 0.35f
+        val bubbleCount: Int
+        val bubbleRate: Float
+        when {
+            kind == FaceKind.UNKNOWN -> { bubbleCount = 0; bubbleRate = 0f }
+            kind != FaceKind.CHARGING && heatActivity != null -> {
+                bubbleCount = heatBubbleCount(heatActivity)
+                bubbleRate = 0.35f + 1.05f * heatActivity
+            }
+            kind == FaceKind.HOT -> { bubbleCount = BUBBLE_COUNTS[0]; bubbleRate = 1.4f }
+            kind == FaceKind.CHARGING -> { bubbleCount = BUBBLE_COUNTS[1]; bubbleRate = 0.9f }
+            else -> { bubbleCount = BUBBLE_COUNTS[2]; bubbleRate = 0.35f }
         }
         val aspect = if (innerRect.width() > 0f) {
             (innerRect.height() / innerRect.width()).coerceIn(0.8f, 3.0f)
@@ -502,6 +512,13 @@ class BatteryFaceView @JvmOverloads constructor(
         var caustic: Shader? = null
         var backLiquidColor: Int = Color.TRANSPARENT
         var meniscusFillColor: Int = Color.TRANSPARENT
+        var backEdgeColor: Int = Color.TRANSPARENT
+        var underEdgeColor: Int = Color.TRANSPARENT
+        var frontEdgeColor: Int = Color.TRANSPARENT
+        var dropBodyColor: Int = Color.TRANSPARENT
+        var dropRimColor: Int = Color.TRANSPARENT
+        var bubbleFillColor: Int = Color.TRANSPARENT
+        var bubbleRimColor: Int = Color.TRANSPARENT
 
         fun build(inner: RectF) {
             if (inner.width() <= 0f || inner.height() <= 0f) return
@@ -523,6 +540,13 @@ class BatteryFaceView @JvmOverloads constructor(
             meniscusFillColor = ColorUtils.setAlphaComponent(
                 ColorUtils.blendARGB(accent, lightTint, 0.56f), 110,
             )
+            backEdgeColor = ColorUtils.blendARGB(accent, Color.WHITE, 0.55f)
+            underEdgeColor = ColorUtils.blendARGB(accent, Color.BLACK, 0.35f)
+            frontEdgeColor = ColorUtils.blendARGB(accent, Color.WHITE, 0.80f)
+            dropBodyColor = ColorUtils.blendARGB(accent, Color.WHITE, 0.30f)
+            dropRimColor = frontEdgeColor
+            bubbleFillColor = ColorUtils.blendARGB(accent, Color.WHITE, 0.45f)
+            bubbleRimColor = ColorUtils.blendARGB(accent, Color.WHITE, 0.86f)
             val cx = inner.left + inner.width() * 0.48f
             val cy = inner.top + inner.height() * 0.78f
             val rad = maxOf(inner.width() * 0.56f, 1f)
@@ -713,19 +737,30 @@ class BatteryFaceView @JvmOverloads constructor(
         }
     }
 
-    /** True when the user asked the OS to reduce motion (animator scale 0). */
-    private fun motionReduced(): Boolean = try {
-        android.provider.Settings.Global.getFloat(
-            context.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    } catch (e: Exception) {
-        false
+    private var motionReducedCached: Boolean? = null
+
+    private fun refreshMotionReduced(): Boolean {
+        val reduced = try {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (e: Exception) {
+            false
+        }
+        motionReducedCached = reduced
+        return reduced
     }
 
+    /** True when the user asked the OS to reduce motion (animator scale 0). */
+    private fun motionReduced(): Boolean = motionReducedCached ?: refreshMotionReduced()
+
     /** M3 emphasized easing: cubic-bezier(0.2, 0.0, 0, 1.0). */
-    private fun emphasized() = PathInterpolator(0.2f, 0f, 0f, 1f)
+    private fun emphasized() = EMPHASIZED_INTERPOLATOR
+
+    private fun isVisibleForAnimation(): Boolean =
+        isAttachedToWindow && windowVisibility == View.VISIBLE && visibility == View.VISIBLE
 
     private fun onStateChanged() {
         val newKind = currentKind()
@@ -764,7 +799,7 @@ class BatteryFaceView @JvmOverloads constructor(
             FaceKind.CHARGING -> 1
             FaceKind.SAVING -> 2
         }
-        if (mode >= 0 && isAttachedToWindow && !motionReduced()) {
+        if (mode >= 0 && isVisibleForAnimation() && !motionReduced()) {
             if (animator == null || animatorMode != mode) {
                 animator?.cancel()
                 animatorMode = mode
@@ -788,6 +823,9 @@ class BatteryFaceView @JvmOverloads constructor(
                     }
                     start()
                 }
+            } else if (animator?.isPaused == true) {
+                lastFrameNanos = 0L
+                animator?.resume()
             }
         } else {
             animator?.cancel(); animator = null; animatorMode = -1
@@ -918,6 +956,7 @@ class BatteryFaceView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        refreshMotionReduced()
         updateAnimator()
         registerSensor()
         if (!hasEntered) {
@@ -954,10 +993,29 @@ class BatteryFaceView @JvmOverloads constructor(
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility == View.VISIBLE) {
+            refreshMotionReduced()
             registerSensor()
+            updateAnimator()
         } else {
-            // Backgrounded: stop sampling (and haptics re-check this too).
+            // Backgrounded: stop sampling and pause animation so
+            // a battery-saving app never burns CPU/GPU off-screen.
             unregisterSensor()
+            animator?.pause()
+            lastFrameNanos = 0L
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == View.VISIBLE) {
+            if (isVisibleForAnimation()) {
+                registerSensor()
+                updateAnimator()
+            }
+        } else {
+            unregisterSensor()
+            animator?.pause()
+            lastFrameNanos = 0L
         }
     }
 
@@ -1110,7 +1168,7 @@ class BatteryFaceView @JvmOverloads constructor(
             }
         }
         if (scene != null && scene.objects.isNotEmpty()) {
-            for (obj in HeatScene.CoolObject.values()) {
+            for (obj in COOL_OBJECTS) {
                 if (obj !in scene.objects) continue
                 val seat = DioramaArt.COOL_PROP_SEATS[obj] ?: continue
                 if (seat.layer != layer) continue
@@ -1369,7 +1427,7 @@ class BatteryFaceView @JvmOverloads constructor(
         // same way on every frame. The objects are the diorama
         // re-cuts of the v0.3.28 set (DioramaArt), drawn at the
         // same seats and size as ever.
-        for (obj in HeatScene.CoolObject.values()) {
+        for (obj in COOL_OBJECTS) {
             if (obj !in scene.objects) continue
             val a = objectAnchor(obj)
             val cx = bodyRect.left + bodyRect.width() * a[0]
@@ -1436,8 +1494,8 @@ class BatteryFaceView @JvmOverloads constructor(
         val iw = innerRect.width()
         val ih = innerRect.height()
         if (iw <= 0f || ih <= 0f) return
-        val bodyCol = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.30f)
-        val rimCol = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.80f)
+        val bodyCol = palette.dropBodyColor
+        val rimCol = palette.dropRimColor
         bubbleRimPaint.strokeWidth = maxOf(dp(0.55f), dp(0.75f) * sizeScale)
         for (d in liquidSim.drops) {
             if (!d.active) continue
@@ -1529,26 +1587,30 @@ class BatteryFaceView @JvmOverloads constructor(
             } * maxOf(sizeScale, 0.6f)
             val wavePhase = phase * (if (kind == FaceKind.HOT) 2.2f else 0.9f)
 
+            val hasJet = leftJetPx > 0.001f || rightJetPx > 0.001f
+            val topLimit = innerRect.top - dp(4f)
+            val bottomLimit = innerRect.bottom + dp(2f)
+            val invSteps = 1f / steps
             for (i in 0..steps) {
-                val u = i / steps.toFloat()
-                val x = innerRect.left + iw * u
-                surfX[i] = x
-                // Surface tension slight upward climb right at the glass walls
-                val edgeDist = min(u, 1f - u)
-                val climb = -meniscusClimb * exp((-edgeDist / 0.055f).toDouble()).toFloat()
+                val u = i * invSteps
+                surfX[i] = innerRect.left + iw * u
+                // Surface tension slight upward climb right at the glass walls (precomputed exp)
+                val climb = -meniscusClimb * CLIMB_EXP[i]
                 // Wall-impact splash tongue rising sharply up the glass walls
-                val jetLift = -(
-                    leftJetPx * exp((-u / 0.068f).toDouble()).toFloat() +
-                        rightJetPx * exp((-(1f - u) / 0.068f).toDouble()).toFloat()
-                    )
-                val microF = microAmp * sin((u * 6.283f * 1.4f - wavePhase).toDouble()).toFloat()
-                val microB = microAmp * 0.8f * sin((u * 6.283f * 1.4f - wavePhase + 1.6f).toDouble()).toFloat()
+                val jetLift = if (hasJet) {
+                    -(leftJetPx * LEFT_JET_EXP[i] + rightJetPx * RIGHT_JET_EXP[i])
+                } else {
+                    0f
+                }
+                val baseAngle = u * 8.7962f - wavePhase
+                val microF = if (microAmp != 0f) microAmp * sin(baseAngle.toDouble()).toFloat() else 0f
+                val microB = if (microAmp != 0f) microAmp * 0.8f * sin((baseAngle + 1.6f).toDouble()).toFloat() else 0f
                 val hFront = liquidSim.surfaceAt(u)
                 val hBack = liquidSim.backSurfaceAt(u)
                 surfY[i] = (innerRect.bottom - hFront * ih + climb + jetLift + microF)
-                    .coerceIn(innerRect.top - dp(4f), innerRect.bottom + dp(2f))
+                    .coerceIn(topLimit, bottomLimit)
                 backSurfY[i] = (innerRect.bottom - hBack * ih - depthH + climb * 0.75f + jetLift * 0.55f + microB)
-                    .coerceIn(innerRect.top - dp(4f), innerRect.bottom + dp(2f))
+                    .coerceIn(topLimit, bottomLimit)
             }
 
             // Layer 1: Back liquid surface
@@ -1599,7 +1661,7 @@ class BatteryFaceView @JvmOverloads constructor(
             backEdgePath.reset()
             backEdgePath.moveTo(surfX[0], backSurfY[0])
             traceCurve(backEdgePath, backSurfY)
-            liquidEdgePaint.color = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.55f)
+            liquidEdgePaint.color = palette.backEdgeColor
             liquidEdgePaint.alpha = 115
             liquidEdgePaint.strokeWidth = dp(1.2f) * maxOf(sizeScale, 0.6f)
             canvas.drawPath(backEdgePath, liquidEdgePaint)
@@ -1615,7 +1677,7 @@ class BatteryFaceView @JvmOverloads constructor(
                 ux = nx; uy = ny
             }
             underEdgePath.lineTo(ux, uy)
-            liquidEdgePaint.color = ColorUtils.blendARGB(palette.accent, Color.BLACK, 0.35f)
+            liquidEdgePaint.color = palette.underEdgeColor
             liquidEdgePaint.alpha = 72
             liquidEdgePaint.strokeWidth = dp(2.0f) * maxOf(sizeScale, 0.6f)
             canvas.drawPath(underEdgePath, liquidEdgePaint)
@@ -1628,7 +1690,7 @@ class BatteryFaceView @JvmOverloads constructor(
             edgePath.reset()
             edgePath.moveTo(surfX[0], surfY[0])
             traceCurve(edgePath, surfY)
-            liquidEdgePaint.color = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.80f)
+            liquidEdgePaint.color = palette.frontEdgeColor
             liquidEdgePaint.alpha = 235
             liquidEdgePaint.strokeWidth = dp(2.0f) * maxOf(sizeScale, 0.6f)
             canvas.drawPath(edgePath, liquidEdgePaint)
@@ -1689,18 +1751,22 @@ class BatteryFaceView @JvmOverloads constructor(
      */
     private fun drawBubbles(canvas: Canvas, palette: Palette, kind: FaceKind, fillH: Float) {
         val heatActivity = heatScene?.takeIf { it.heat != null }?.particleActivity
-        val (baseCount, baseAlpha) = when {
+        val baseCount: Int
+        val baseAlpha: Int
+        when {
             kind == FaceKind.UNKNOWN -> return
-            kind != FaceKind.CHARGING && heatActivity != null ->
-                heatBubbleCount(heatActivity) to (115f + 65f * heatActivity).toInt()
-            kind == FaceKind.HOT -> BUBBLE_COUNTS[0] to 175
-            kind == FaceKind.CHARGING -> BUBBLE_COUNTS[1] to 155
-            else -> BUBBLE_COUNTS[2] to 115
+            kind != FaceKind.CHARGING && heatActivity != null -> {
+                baseCount = heatBubbleCount(heatActivity)
+                baseAlpha = (115f + 65f * heatActivity).toInt()
+            }
+            kind == FaceKind.HOT -> { baseCount = BUBBLE_COUNTS[0]; baseAlpha = 175 }
+            kind == FaceKind.CHARGING -> { baseCount = BUBBLE_COUNTS[1]; baseAlpha = 155 }
+            else -> { baseCount = BUBBLE_COUNTS[2]; baseAlpha = 115 }
         }
         val count = (baseCount + (liquidSim.aeration * 8f).toInt()).coerceIn(0, BUBBLE_POOL)
         if (count == 0 || fillH < dp(20f)) return
-        val fillCol = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.45f)
-        val rimCol = ColorUtils.blendARGB(palette.accent, Color.WHITE, 0.86f)
+        val fillCol = palette.bubbleFillColor
+        val rimCol = palette.bubbleRimColor
         bubbleRimPaint.strokeWidth = maxOf(dp(0.65f), dp(0.85f) * sizeScale)
         val iw = innerRect.width()
         val ih = innerRect.height()
@@ -1844,5 +1910,21 @@ class BatteryFaceView @JvmOverloads constructor(
         )
         private val FLAME_COUNTS = intArrayOf(0, 3, 5, 7)
         private val FLAME_SCALES = floatArrayOf(0f, 0.55f, 0.8f, 1.05f)
+        private val COOL_OBJECTS = HeatScene.CoolObject.values()
+        private val EMPHASIZED_INTERPOLATOR by lazy(LazyThreadSafetyMode.NONE) {
+            PathInterpolator(0.2f, 0f, 0f, 1f)
+        }
+        private val CLIMB_EXP = FloatArray(SURFACE_STEPS + 1) { i ->
+            val u = i / SURFACE_STEPS.toFloat()
+            exp((-min(u, 1f - u) / 0.055f).toDouble()).toFloat()
+        }
+        private val LEFT_JET_EXP = FloatArray(SURFACE_STEPS + 1) { i ->
+            val u = i / SURFACE_STEPS.toFloat()
+            exp((-u / 0.068f).toDouble()).toFloat()
+        }
+        private val RIGHT_JET_EXP = FloatArray(SURFACE_STEPS + 1) { i ->
+            val u = i / SURFACE_STEPS.toFloat()
+            exp((-(1f - u) / 0.068f).toDouble()).toFloat()
+        }
     }
 }
