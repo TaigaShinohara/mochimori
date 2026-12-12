@@ -439,10 +439,9 @@ object DioramaArt {
         HeatScene.CoolObject.SNOWMAN -> Part.SNOWMAN
     }
 
-    private val cache = HashMap<Part, Bitmap>()
-    private val paint by lazy { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
-    private val shadowPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private class DrawScratch {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             shader = RadialGradient(
                 0f, 0f, 1f,
@@ -455,16 +454,30 @@ object DioramaArt {
                 Shader.TileMode.CLAMP,
             )
         }
+        val dst = RectF()
+        val src = Rect()
     }
-    private val dst by lazy { RectF() }
-    private val src by lazy { Rect() }
+
+    private val cache = HashMap<Part, Bitmap>()
+    private val scratch = object : ThreadLocal<DrawScratch>() {
+        override fun initialValue(): DrawScratch = DrawScratch()
+    }
+
+    private fun scratch(): DrawScratch = scratch.get()!!
+
+    /** Releases cached bitmaps on memory pressure or when UI moves to background. */
+    fun clearCache() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
 
     fun bitmap(resources: Resources, part: Part): Bitmap? {
         // The live face draws on the UI thread and the widget on a
         // background thread; guard the lazy decode (the same rule
         // CoolObjectArt kept).
         synchronized(cache) {
-            cache[part]?.let { return it }
+            cache[part]?.let { if (!it.isRecycled) return it }
             val bmp = BitmapFactory.decodeResource(resources, part.res) ?: return null
             cache[part] = bmp
             return bmp
@@ -491,17 +504,19 @@ object DioramaArt {
         val s = minOf(w / bw, h / bh) * scale
         val dw = bw * s
         val dh = bh * s
-        dst.set(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
-        paint.alpha = alpha
-        canvas.drawBitmap(bmp, null, dst, paint)
-        paint.alpha = 255
+        val sc = scratch()
+        sc.dst.set(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
+        sc.paint.alpha = alpha
+        canvas.drawBitmap(bmp, null, sc.dst, sc.paint)
+        sc.paint.alpha = 255
     }
 
     /** Draws [part] stretched exactly into [rect] (the body). */
     fun drawInto(canvas: Canvas, resources: Resources, part: Part, rect: RectF) {
         val bmp = bitmap(resources, part) ?: return
-        paint.alpha = 255
-        canvas.drawBitmap(bmp, null, rect, paint)
+        val sc = scratch()
+        sc.paint.alpha = 255
+        canvas.drawBitmap(bmp, null, rect, sc.paint)
     }
 
     /**
@@ -516,12 +531,13 @@ object DioramaArt {
         val scale = maxOf(rect.width() / bw, rect.height() / bh)
         val sw = rect.width() / scale
         val sh = rect.height() / scale
-        src.set(
+        val sc = scratch()
+        sc.src.set(
             ((bw - sw) / 2f).toInt(), ((bh - sh) / 2f).toInt(),
             ((bw + sw) / 2f).toInt(), ((bh + sh) / 2f).toInt(),
         )
-        paint.alpha = 255
-        canvas.drawBitmap(bmp, src, rect, paint)
+        sc.paint.alpha = 255
+        canvas.drawBitmap(bmp, sc.src, rect, sc.paint)
     }
 
     /**
@@ -545,17 +561,18 @@ object DioramaArt {
         val dh = bh * scale
         val sep = bodyW * SPLIT_EYE_SEP_OF_BW
         val topY = cy - dh / 2f
-        paint.alpha = 255
+        val sc = scratch()
+        sc.paint.alpha = 255
 
         val leftX = (cx - sep / 2f) - (EYE_LEFT_CX_PX / halfW) * dw
-        src.set(0, 0, halfW, bh)
-        dst.set(leftX, topY, leftX + dw, topY + dh)
-        canvas.drawBitmap(bmp, src, dst, paint)
+        sc.src.set(0, 0, halfW, bh)
+        sc.dst.set(leftX, topY, leftX + dw, topY + dh)
+        canvas.drawBitmap(bmp, sc.src, sc.dst, sc.paint)
 
         val rightX = (cx + sep / 2f) - ((EYE_RIGHT_CX_PX - halfW) / halfW) * dw
-        src.set(halfW, 0, bw, bh)
-        dst.set(rightX, topY, rightX + dw, topY + dh)
-        canvas.drawBitmap(bmp, src, dst, paint)
+        sc.src.set(halfW, 0, bw, bh)
+        sc.dst.set(rightX, topY, rightX + dw, topY + dh)
+        canvas.drawBitmap(bmp, sc.src, sc.dst, sc.paint)
     }
 
     /** Draws eyes + mouth on the forehead of an integrated [StageSpec] base. */
@@ -587,13 +604,14 @@ object DioramaArt {
         alpha: Int,
     ) {
         if (rx <= 0.5f || ry <= 0.5f || alpha <= 0) return
-        shadowPaint.alpha = alpha.coerceIn(0, 255)
+        val sc = scratch()
+        sc.shadowPaint.alpha = alpha.coerceIn(0, 255)
         canvas.save()
         canvas.translate(cx, cy)
         canvas.scale(rx, ry)
-        canvas.drawCircle(0f, 0f, 1f, shadowPaint)
+        canvas.drawCircle(0f, 0f, 1f, sc.shadowPaint)
         canvas.restore()
-        shadowPaint.alpha = 255
+        sc.shadowPaint.alpha = 255
     }
 
     /** Soft elliptical cast shadow beneath the circular pedestal base. */
@@ -656,10 +674,11 @@ object DioramaArt {
                 alpha = shadowAlpha,
             )
         }
-        dst.set(cx - dw / 2f, bottomY - dh, cx + dw / 2f, bottomY)
-        paint.alpha = alpha.coerceIn(0, 255)
-        canvas.drawBitmap(bmp, null, dst, paint)
-        paint.alpha = 255
+        val sc = scratch()
+        sc.dst.set(cx - dw / 2f, bottomY - dh, cx + dw / 2f, bottomY)
+        sc.paint.alpha = alpha.coerceIn(0, 255)
+        canvas.drawBitmap(bmp, null, sc.dst, sc.paint)
+        sc.paint.alpha = 255
     }
 
     /** Flame stage scale multiplier for integrated-stage flames (levels 0..3). */

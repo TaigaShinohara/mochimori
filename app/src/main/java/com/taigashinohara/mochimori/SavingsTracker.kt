@@ -35,8 +35,10 @@ object SavingsTracker {
     fun tick(context: Context, snap: BatterySnapshot) {
         val p = prefs(context)
         val next = SavingsMath.accrue(load(p), System.currentTimeMillis(), currentInput(context, snap))
-        save(p, next)
-        recordBadgeDates(p, next)
+        val edit = p.edit()
+        writeState(edit, next)
+        writeBadgeDates(p, edit, next)
+        edit.apply()
     }
 
     /** The current ledger state, for display. */
@@ -106,9 +108,8 @@ object SavingsTracker {
         )
     }
 
-    private fun save(p: SharedPreferences, state: SavingsMath.State) {
-        val edit = p.edit()
-            .putString(KEY_TOTAL_WH, state.totalWh.toString())
+    private fun writeState(edit: SharedPreferences.Editor, state: SavingsMath.State) {
+        edit.putString(KEY_TOTAL_WH, state.totalWh.toString())
             .putLong(KEY_TRACKING_SINCE, state.trackingSinceMs)
             .putLong(KEY_LAST_TICK, state.lastTickMs)
         val input = state.lastInput
@@ -121,26 +122,21 @@ object SavingsTracker {
                 .remove(KEY_LAST_TIMEOUT_DELTA_SEC)
                 .remove(KEY_LAST_SCREEN_LEVEL)
         }
-        edit.apply()
     }
 
     /** Stamp the first-reached date of every level the total has
      *  reached and not yet stamped. Level 1 is the starting level,
      *  so its date is the day counting began. */
-    private fun recordBadgeDates(p: SharedPreferences, state: SavingsMath.State) {
-        val edit = p.edit()
-        var changed = false
+    private fun writeBadgeDates(p: SharedPreferences, edit: SharedPreferences.Editor, state: SavingsMath.State) {
         for (def in SavingsMath.LEVELS) {
             val key = KEY_BADGE_SINCE_PREFIX + def.level
             if (SavingsMath.isEarned(def, state.totalWh) && !p.contains(key)) {
                 val date = if (def.level == 1) state.trackingSinceMs else state.lastTickMs
                 if (date > 0L) {
                     edit.putLong(key, date)
-                    changed = true
                 }
             }
         }
-        if (changed) edit.apply()
     }
 
     private fun prefs(context: Context): SharedPreferences =

@@ -32,18 +32,21 @@ class DonutChartView @JvmOverloads constructor(
     /** 0..100, or null when nothing could be judged. */
     var percent: Int? = null
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }
 
     var progressColor: Int = Color.rgb(2, 119, 189)
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }
 
     var trackColor: Int = Color.LTGRAY
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }

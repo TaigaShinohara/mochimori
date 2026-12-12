@@ -27,6 +27,11 @@ android {
         versionName = "0.4.11"
     }
 
+    androidResources {
+        // Keep only Japanese and English strings; strips 70+ unused Material/AndroidX locales.
+        localeFilters += listOf("ja", "en")
+    }
+
     signingConfigs {
         if (hasPersistentSigning) {
             create("persistent") {
@@ -43,7 +48,12 @@ android {
             if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
         }
     }

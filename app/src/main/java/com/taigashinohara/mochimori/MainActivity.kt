@@ -520,9 +520,23 @@ class MainActivity : AppCompatActivity() {
         // user adds stands beside them as an Input Chip; the
         // stored selection does not distinguish the two.
         val LEVEL_ALERT_PRESETS = listOf(50, 40, 30, 20, 10)
+
+        private val BADGE_COLOR_ATTRS = intArrayOf(
+            com.google.android.material.R.attr.colorPrimary,
+            R.attr.colorMochiStateCool,
+            com.google.android.material.R.attr.colorSecondary,
+            com.google.android.material.R.attr.colorTertiary,
+            R.attr.colorMochiWarning,
+            com.google.android.material.R.attr.colorError,
+        )
     }
 
-    private fun themeColor(attr: Int): Int = MaterialColors.getColor(this, attr, Color.BLACK)
+    private val themeColorCache = HashMap<Int, Int>(16)
+    private val monthDayFormat by lazy { java.text.SimpleDateFormat("M月d日", java.util.Locale.JAPAN) }
+    private var skipInitialResumeRebuild = false
+
+    private fun themeColor(attr: Int): Int =
+        themeColorCache.getOrPut(attr) { MaterialColors.getColor(this, attr, Color.BLACK) }
     private val colorOnSurface get() = themeColor(com.google.android.material.R.attr.colorOnSurface)
     private val colorOnSurfaceVariant get() = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant)
     private val colorPrimary get() = themeColor(com.google.android.material.R.attr.colorPrimary)
@@ -626,6 +640,7 @@ class MainActivity : AppCompatActivity() {
                 if (landing in 0..3) currentScreen = landing
             }
             showScreen(currentScreen)
+            skipInitialResumeRebuild = true
         }
     }
 
@@ -743,8 +758,21 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (prefs.getBoolean("onboarding_done", false)) {
-            BatteryCheckReceiver.check(this)
-            showScreen(currentScreen)
+            val statusBefore = ProfileManager.status(this)
+            val latest = BatterySnapshot.read(this)
+            BatteryCheckReceiver.check(this, latest)
+            val skipRebuild = skipInitialResumeRebuild &&
+                snap != null &&
+                latest.hasSameDisplayStateAs(snap!!) &&
+                ProfileManager.status(this) == statusBefore
+            skipInitialResumeRebuild = false
+            if (skipRebuild) {
+                snap = latest
+            } else {
+                showScreen(currentScreen)
+            }
+        } else {
+            skipInitialResumeRebuild = false
         }
         if (dialogRestorePending) {
             dialogRestorePending = false
@@ -775,10 +803,8 @@ class MainActivity : AppCompatActivity() {
         snap?.let { BatteryHistory.record(this, it) }
     }
 
-    private fun judge(): BatteryJudge.Result {
-        refresh()
-        val s = snap!!
-        return BatteryJudge.judge(
+    private fun judge(s: BatterySnapshot, brightnessAuto: Boolean?): BatteryJudge.Result =
+        BatteryJudge.judge(
             BatteryJudge.Input(
                 levelPercent = s.levelPercent,
                 tempC = if (s.tempKnown) s.tempC else 0f,
@@ -789,10 +815,9 @@ class MainActivity : AppCompatActivity() {
                 profileStatus = ProfileManager.status(this),
                 canWriteSettings = s.canWriteSettings,
                 levelKnown = s.levelKnown,
-                brightnessAuto = ChecklistReader.brightnessAuto(this) == true,
+                brightnessAuto = brightnessAuto == true,
             ),
         )
-    }
 
     private fun setContent(view: View) {
         content.removeAllViews()
@@ -1261,8 +1286,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Home (R3, R7, R8, R10) ----------
     private fun buildHome(): View {
-        val result = judge()
+        refresh()
         val s = snap!!
+        // Read checklist inputs once and share brightnessAuto with BatteryJudge
+        // to avoid a redundant Settings.System Binder IPC.
+        val checklistInput = readChecklistInput(s)
+        val result = judge(s, checklistInput.brightnessAuto)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1271,7 +1300,6 @@ class MainActivity : AppCompatActivity() {
         val limitMode = prefs.getBoolean("limit_mode", false)
         val expanded = detailsOpen || normalChecklistOpen || (limitMode && limitChecklistOpen)
         val urgent = result.state == BatteryJudge.State.EMERGENCY
-        val checklistInput = readChecklistInput(s)
         val normalEntries = SavingChecklist.evaluateNormal(checklistInput)
         val faceHeatScene = HeatScene.of(
             normalEntries,
@@ -1455,41 +1483,6 @@ class MainActivity : AppCompatActivity() {
         // guess. Charging uses the platform's own
         // computeChargeTimeRemaining() when it returns a value, and
         // shows nothing when it does not.
-        val remainingText: String? = when {
-            result.state == BatteryJudge.State.UNKNOWN -> null
-            s.charging -> if (s.chargeTimeRemainingMs > 0) {
-                // v0.3.24: formatDuration already starts with 約 —
-                // a trailing （目安） said the same thing twice.
-                "満充電まで${BatteryPace.formatDuration((s.chargeTimeRemainingMs / 60000.0).roundToLong())}"
-            } else {
-                null
-            }
-            else -> {
-                val minutes = BatteryPace.estimateMinutesToEmpty(BatteryHistory.load(this))
-                if (minutes != null) {
-                    "あと${BatteryPace.formatDuration(minutes)}で0%"
-                } else {
-                    "0%までの時間は計測中"
-                }
-            }
-        }
-        // v0.3.24 (noise audit): the level is NOT repeated here —
-        // the standing line under the face is its one home. This
-        // line carries the raw values that have no other home.
-        val numbersText = listOfNotNull(
-            "温度 ${if (s.tempKnown) "${"%.1f".format(s.tempC)}℃" else "—"}",
-            "明るさ ${if (s.brightness >= 0) "${s.brightness}/255" else "—"}",
-            if (s.voltageMv > 0) "電圧 ${"%.2f".format(s.voltageMv / 1000f)}V" else null,
-        ).joinToString(" ・ ")
-        // Health lines: only what this device actually reported.
-        // No design capacity is readable by a general app, so no
-        // degradation percentage is ever derived or shown.
-        val healthLines = listOfNotNull(
-            BatteryHealth.healthLabel(s.health)?.let { "電池の健康 $it" },
-            if (s.cycleCount >= 0) "サイクル数 約${s.cycleCount}回" else null,
-            BatteryHealth.estimatedFullCapacityMah(s.chargeCounterMicroAh, s.levelPercent)
-                ?.let { "満充電容量 約${"%,d".format(it)}mAh（推定）" },
-        )
         lowerCol.addView(textButton(if (detailsOpen) "数値を閉じる" else "数値を見る") {
             detailsOpen = !detailsOpen
             showScreen(0)
@@ -1498,40 +1491,37 @@ class MainActivity : AppCompatActivity() {
             }
         }.apply { tag = "home:details" })
         if (detailsOpen) {
-            // Two headed groups (v0.3.18, audit F-2): the remaining
-            // time and the battery's health in one group, the raw
-            // measured values in the other, so a line is found by its
-            // group instead of by reading every line. The items are
-            // unchanged; a group whose lines are all absent shows no
-            // heading either. This is also what separates the fold
-            // from the checklist above (audit F-4): the checklist
-            // carries verdicts (✓/！ marks), the fold carries detail
-            // values and outlook, and the headings say so.
-            // v0.3.20: the fold's lines join the lower area under
-            // the chip. Opening the fold is an expanded state like
-            // an open checklist: the face sits at FACE_H_MIN and
-            // the lower scroller takes the remaining height (see
-            // the end of this builder), scrolling internally when
-            // the lines need more room than is left. The default
-            // (closed) state never scrolls; that is what the user's
-            // instruction governs.
-            // The savings ledger is NOT here any more (v0.4.8):
-            // the level's summary is the strip at the top of home
-            // and its full picture — total, yen, level detail and
-            // the badge shelf — lives on the ステータス screen
-            // (buildStatus), so the game has exactly one home and
-            // this fold keeps only measured numbers: the remaining
-            // time and health, the per-app usage, and the raw
-            // values below.
-            // Measured whole-device usage over the last 24 hours
-            // (v0.4.5, audit M-2's minimal form): a sum of the
-            // recorded history's discharging drops, labelled as
-            // measured. The per-app companion (foreground time,
-            // v0.4.6) is its own group just below. The line is
-            // omitted until the history can support it, like every
-            // other honest gap here.
+            // Load history once only when the fold is actually open.
+            val history = BatteryHistory.load(this)
+            val remainingText: String? = when {
+                result.state == BatteryJudge.State.UNKNOWN -> null
+                s.charging -> if (s.chargeTimeRemainingMs > 0) {
+                    "満充電まで${BatteryPace.formatDuration((s.chargeTimeRemainingMs / 60000.0).roundToLong())}"
+                } else {
+                    null
+                }
+                else -> {
+                    val minutes = BatteryPace.estimateMinutesToEmpty(history)
+                    if (minutes != null) {
+                        "あと${BatteryPace.formatDuration(minutes)}で0%"
+                    } else {
+                        "0%までの時間は計測中"
+                    }
+                }
+            }
+            val numbersText = listOfNotNull(
+                "温度 ${if (s.tempKnown) "${"%.1f".format(s.tempC)}℃" else "—"}",
+                "明るさ ${if (s.brightness >= 0) "${s.brightness}/255" else "—"}",
+                if (s.voltageMv > 0) "電圧 ${"%.2f".format(s.voltageMv / 1000f)}V" else null,
+            ).joinToString(" ・ ")
+            val healthLines = listOfNotNull(
+                BatteryHealth.healthLabel(s.health)?.let { "電池の健康 $it" },
+                if (s.cycleCount >= 0) "サイクル数 約${s.cycleCount}回" else null,
+                BatteryHealth.estimatedFullCapacityMah(s.chargeCounterMicroAh, s.levelPercent)
+                    ?.let { "満充電容量 約${"%,d".format(it)}mAh（推定）" },
+            )
             val usageText = BatteryPace.drainedPercentInWindow(
-                BatteryHistory.load(this), System.currentTimeMillis(),
+                history, System.currentTimeMillis(),
             )?.let { "直近24時間で ${it}% 使用（実測）" }
             val timeAndHealth = listOfNotNull(remainingText, usageText).plus(healthLines)
             if (timeAndHealth.isNotEmpty()) {
@@ -1749,23 +1739,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 「M月d日」 for the ledger's dates (counting start, badge days). */
-    private fun monthDayText(ms: Long): String =
-        java.text.SimpleDateFormat("M月d日", java.util.Locale.JAPAN)
-            .format(java.util.Date(ms))
+    private fun monthDayText(ms: Long): String = monthDayFormat.format(java.util.Date(ms))
 
     /** Medal colour per level: the theme's role colours in turn,
      *  so the ladder reads colourful without leaving the palette. */
-    private fun badgeColor(level: Int): Int {
-        val attrs = listOf(
-            com.google.android.material.R.attr.colorPrimary,
-            R.attr.colorMochiStateCool,
-            com.google.android.material.R.attr.colorSecondary,
-            com.google.android.material.R.attr.colorTertiary,
-            R.attr.colorMochiWarning,
-            com.google.android.material.R.attr.colorError,
-        )
-        return themeColor(attrs[(level - 1) % attrs.size])
-    }
+    private fun badgeColor(level: Int): Int =
+        themeColor(BADGE_COLOR_ATTRS[(level - 1) % BADGE_COLOR_ATTRS.size])
 
     /**
      * One row of the status screen's badge shelf (v0.4.7 as a
