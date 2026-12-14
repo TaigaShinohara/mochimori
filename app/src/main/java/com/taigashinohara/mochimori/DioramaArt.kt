@@ -193,35 +193,35 @@ object DioramaArt {
         val pedestalShadowHeightFrac: Float = 0.13f,
     )
 
-    // Integrated battery + grass pedestal (759x718, magenta-keyed + despill).
+    // Integrated battery + grass pedestal (780x737, Nano Banana 3 native RGBA layers).
     val STAGE_GRASS = StageSpec(
         bodyPart = Part.BODY_GRASS,
-        aspectRatio = 759f / 718f,
-        winL = 0.4032f,
-        winT = 0.2535f,
-        winR = 0.5995f,
-        winB = 0.6114f,
-        winPadOfBodyW = 0.020f,
+        aspectRatio = 780f / 737f,
+        winL = 0.4192f,
+        winT = 0.2632f,
+        winR = 0.5821f,
+        winB = 0.6147f,
+        winPadOfBodyW = 0.025f,
         winRadiusRatio = 0.295f,
-        bodyCenterX = 380f / 759f,
-        bodyWidthFrac = 248f / 759f,
-        eyesCenterY = 120f / 718f,
+        bodyCenterX = 390.5f / 780f,
+        bodyWidthFrac = 259.3f / 780f,
+        eyesCenterY = 128.5f / 737f,
         mouthOffsetYOfBodyW = 0.056f,
     )
 
-    // Integrated battery + cracked terracotta desert pedestal (758x716, magenta-keyed + despill).
+    // Integrated battery + cracked terracotta desert pedestal (780x737, identical body & window geometry).
     val STAGE_DESERT = StageSpec(
         bodyPart = Part.BODY_DESERT,
-        aspectRatio = 758f / 716f,
-        winL = 0.4011f,
-        winT = 0.2514f,
-        winR = 0.5989f,
-        winB = 0.6117f,
-        winPadOfBodyW = 0.020f,
+        aspectRatio = 780f / 737f,
+        winL = 0.4192f,
+        winT = 0.2632f,
+        winR = 0.5821f,
+        winB = 0.6147f,
+        winPadOfBodyW = 0.025f,
         winRadiusRatio = 0.295f,
-        bodyCenterX = 379f / 758f,
-        bodyWidthFrac = 248f / 758f,
-        eyesCenterY = 120f / 716f,
+        bodyCenterX = 390.5f / 780f,
+        bodyWidthFrac = 259.3f / 780f,
+        eyesCenterY = 128.5f / 737f,
         mouthOffsetYOfBodyW = 0.056f,
     )
 
