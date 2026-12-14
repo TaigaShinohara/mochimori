@@ -208,6 +208,7 @@ v0.4.0〜v0.4.2 の分離パーツ方式（`dio_body.webp` ＋ 横長に引き�
   - **窓内リアル液体＋おでこの顔パーツ＋充電中の稲妻**: 6 層液体描画・`LiquidPhysics`・分割配置の点目＋口（まばたき対応）・充電時稲妻。
   - **周囲の接地オブジェクト（前後レイヤー＋接地影）**: `DioramaArt.COOL_PROP_SEATS` / `DECOR_SEATS` / `STAGE_FLAME_SEATS` / `STEAM_SEAT` により、背後レイヤー（パラソル・風鈴・置き型ミニクーラー・扇風機・背後炎）→ 液体 → 一体型ベース → 稲妻 → 顔 → 手前レイヤー（氷・雪だるま・かき氷・ペンギン・スイカ・手前炎）→ キャップ上（湯気）の順で合成する。
   - **クロマキー再生成アセット**: 欠けのあった白いパーツと新規表現を完成図画風で再生成して差し替え済み（`dio_parasol` 長い木製ポール版、`dio_ice`、`dio_snowman`、`dio_shaved_ice`、`dio_aircon` 地面自立の置き型ミニクーラー版、`dio_steam` 立体粘土カール版、`dio_flame_{s,m,l}` 立体粘土の炎3種）。旧ファイルは `.local/assets_v2/orig_backup/` に退避済み。
+  - **Nano Banana 3 レイヤー分解アセットへの全面刷新（2026-12-14）**: 承認済みの涼しい完成図・熱い完成図を Nano Banana 3 のネイティブ透過（RGBA）レイヤー分解で切り出した素材へ全面差し替えした（ベース2種 `dio_body_grass.webp` / `dio_body_desert.webp` ＋ 周辺パーツ12点 `dio_parasol` / `dio_windchime` / `dio_ice` / `dio_snowman` / `dio_penguin` / `dio_watermelon` / `dio_shaved_ice` / `dio_fan` / `dio_steam` / `dio_flame_{s,m,l}`。旧ファイルは `.local/assets_v3/prev_backup/` に退避）。`dio_body_grass` / `dio_body_desert` は同一の窓くり抜きバッテリー本体を芝生台座・粘土台座に同座標で合成し、780×737px（`winL=0.4192f, winT=0.2632f, winR=0.5821f, winB=0.6147f, bodyCenterX=390.5f/780f, bodyWidthFrac=259.3f/780f, eyesCenterY=128.5f/737f`）へ `DioramaArt.STAGE_GRASS` / `STAGE_DESERT` を統一した（2ベース間で 0px 誤差）。置き型ミニクーラー（`dio_aircon.webp`）は既存マゼンタ抜き版を維持。
   - **画面サイズ追従**: `computeStageBounds` で頭上ヘッドルーム（パラソル・湯気用 `0.24`）と下余白（台座影用 `0.06`）・左右余白（`0.06`）を確保し、チェックリスト展開時もジオラマ全体が比率を崩さず縮小して収まる。
 - **未完了・今後の整理候補**:
   - Roborazzi 画面スナップショット（`MainActivityScreenTest`）のゴールデン更新（`.local/robolectric-deps` 環境依存）。
