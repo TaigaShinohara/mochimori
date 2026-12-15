@@ -216,15 +216,29 @@ object SavingChecklist {
         return Math.round(ok * 100.0 / judged.size).toInt()
     }
 
-    /** One-line summary for a card head, e.g. "5つ中4つ できてる". */
+    /**
+     * One line for a card head. The counts in one line always add
+     * up: when some rows are still unreadable, the line says how
+     * many could be judged, how those split into できてる and まだ
+     * (those two sum to the judged count, which is what the donut
+     * percent uses), and that the 確認中 rows are left out of that
+     * count. It does not say "3つ中1つ（4つ確認中）", which reads as
+     * if the numbers belong to one total.
+     */
     fun summary(entries: List<Entry>): String {
         val scored = scored(entries)
         val ok = scored.count { it.status == Status.OK }
         val unknown = scored.count { it.status == Status.UNKNOWN }
         val total = scored.size
+        val judged = total - unknown
+        val ng = judged - ok
         return when {
             ok == total -> "${total}つとも できてる"
-            unknown > 0 -> "${total - unknown}つ中${ok}つ できてる（${unknown}つ確認中）"
+            judged == 0 -> "${unknown}つは確認中"
+            unknown > 0 && ng == 0 ->
+                "分かった${judged}つは全部できてる。確認中の${unknown}つは含みません"
+            unknown > 0 ->
+                "分かった${judged}つのうち、できてる${ok}つ・まだ${ng}つ。確認中の${unknown}つは含みません"
             else -> "${total}つ中${ok}つ できてる"
         }
     }

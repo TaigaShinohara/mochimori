@@ -1,10 +1,12 @@
 package com.taigashinohara.mochimori
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -14,11 +16,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.slider.Slider
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,6 +69,17 @@ class MainActivityScreenTest {
     private fun capture(view: View, name: String) {
         val file = File("src/test/snapshots/images/MainActivityScreenTest_$name.png")
         view.captureRoboImage(
+            file,
+            RoborazziOptions(
+                compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.02f),
+            ),
+        )
+    }
+
+    /** Dialogs live in their own window, which a single-view capture misses. */
+    private fun captureScreen(name: String) {
+        val file = File("src/test/snapshots/images/MainActivityScreenTest_$name.png")
+        captureScreenRoboImage(
             file,
             RoborazziOptions(
                 compareOptions = RoborazziOptions.CompareOptions(changeThreshold = 0.02f),
@@ -152,6 +167,9 @@ class MainActivityScreenTest {
         val action = buttons.firstOrNull { it.text.toString() != "やめる" } ?: buttons.firstOrNull()
         assertTrue("dialog action button not found (buttons: ${buttons.map { it.text }})", action != null)
         action!!.performClick()
+        // AlertDialog delivers the click through a Handler. Idle so
+        // the listener has run before the test reads the result.
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun allViews(root: View, out: MutableList<View> = mutableListOf()): List<View> {
@@ -228,6 +246,7 @@ class MainActivityScreenTest {
     fun onboardingEntry_rendersNonBlank() {
         val activity = launch(onboardingDone = false)
         assertNonBlank(activity, "何もしなくても、電池が持つ。", "自動でできること")
+        assertOnboardingHierarchy(activity)
         val nav = allViews(activity.window.decorView)
             .filterIsInstance<BottomNavigationView>().firstOrNull()
         assertTrue("bottom nav must be hidden during onboarding", nav != null && nav.visibility == View.GONE)
@@ -240,6 +259,24 @@ class MainActivityScreenTest {
         assertNonBlank(activity, "残量", "数値を見る")
         // The v0.3.19/20 failure shape was exactly this slot collapsing:
         // the weight-driven face view must come out with real size.
+        val percent = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .firstOrNull { it.tag == "home:percent" }
+        assertTrue("percent line missing", percent != null)
+        val percentText = percent!!.text.toString()
+        assertTrue("dash is not a friendly fallback: $percentText", !percentText.contains("—") && !percentText.contains("ー"))
+        if (!percentText.contains("%")) assertEquals("残量を確認中", percentText)
+        assertTrue(
+            "home should lead with days, not watt-hours",
+            texts(activity.window.decorView).none { it.contains("Wh") || it.contains("kWh") },
+        )
+        assertTrue(
+            "limit guide should say where the switch is, in plain words",
+            texts(activity.window.decorView).any { it.contains("設定でオンにできます") },
+        )
+        assertTrue(
+            "checklist counts must not mix two different totals",
+            texts(activity.window.decorView).none { it.contains("つ中") && it.contains("確認中") },
+        )
         val face = allViews(activity.window.decorView)
             .filterIsInstance<BatteryFaceView>().firstOrNull()
         assertTrue("face view missing on home", face != null)
@@ -270,7 +307,15 @@ class MainActivityScreenTest {
     fun statusScreen_rendersNonBlank() {
         val activity = launch(onboardingDone = true)
         openStatus(activity)
-        assertNonBlank(activity, "節電の貯金", "バッジ", "節電みならい")
+        assertNonBlank(activity, "節電の貯金", "電気代の目安", "バッジ", "節電みならい")
+        val shown = texts(activity.window.decorView)
+        assertTrue(shown.none { it.contains("円/kWh") })
+        val yen = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .first { it.text.toString().contains("電気代の目安") }
+        val detail = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .first { it.text.toString().contains("1kWhあたり") }
+        assertTrue("yen leads, the unit price is the detail under it", yen.top < detail.top)
+        assertTrue(yen.textSize >= detail.textSize)
         capture(activity.window.decorView, "statusScreen_rendersNonBlank")
     }
 
@@ -358,14 +403,14 @@ class MainActivityScreenTest {
     fun onboardingBack_stepsBackPages() {
         val activity = launch(onboardingDone = false)
         clickButton(activity, "次へ")
-        assertNonBlank(activity, "正直な線引き")
+        assertNonBlank(activity, "できることと、できないこと")
         pressBack(activity)
         assertNonBlank(activity, "何もしなくても、電池が持つ。")
         clickButton(activity, "次へ")
         clickButton(activity, "次へ")
         assertNonBlank(activity, "許可のお願い")
         pressBack(activity)
-        assertNonBlank(activity, "正直な線引き")
+        assertNonBlank(activity, "できることと、できないこと")
     }
 
     @Test
@@ -437,9 +482,17 @@ class MainActivityScreenTest {
         clickButton(activity, "次へ")
         clickButton(activity, "次へ")
         clickButton(activity, "許可する")
+        clickDialogAction(latestDialogDecor())
+        val requested = shadowOf(activity).lastRequestedPermission
+        assertNotNull("notification permission must be requested before recreation", requested)
+        // The permission step is a started activity. Clear it so the
+        // write-settings screen, which follows the result, is what
+        // remains in the queue.
+        shadowOf(activity).clearNextStartedActivities()
         controller.recreate()
         activity = controller.get()
         settle(activity.window.decorView)
+        shadowOf(activity).clearNextStartedActivities()
         activity.onRequestPermissionsResult(
             MainActivity.NOTIFICATION_PERMISSION_REQUEST,
             arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
@@ -588,6 +641,14 @@ class MainActivityScreenTest {
         clickButton(activity, "次へ")
         assertNonBlank(activity, "許可のお願い")
         clickButton(activity, "許可する")
+        assertTrue(
+            "the system screen must not open before the explanation",
+            shadowOf(activity).nextStartedActivity == null,
+        )
+        assertTrue(
+            texts(latestDialogDecor()).any { it.contains("システム設定の変更") && it.contains("戻るボタン") },
+        )
+        clickDialogAction(latestDialogDecor())
         val requested = shadowOf(activity).lastRequestedPermission
         assertTrue("notification permission must be requested", requested != null)
         assertTrue(
@@ -604,7 +665,7 @@ class MainActivityScreenTest {
         val activity = launch(onboardingDone = false)
         assertNonBlank(activity, "何もしなくても、電池が持つ。")
         clickButton(activity, "次へ")
-        assertNonBlank(activity, "正直な線引き")
+        assertNonBlank(activity, "できることと、できないこと")
         clickButton(activity, "次へ")
         assertNonBlank(activity, "許可のお願い")
         clickButton(activity, "あとで")
@@ -616,5 +677,190 @@ class MainActivityScreenTest {
         val nav = allViews(activity.window.decorView)
             .filterIsInstance<BottomNavigationView>().firstOrNull()
         assertTrue("bottom nav must return after onboarding", nav != null && nav.visibility == View.VISIBLE)
+    }
+
+    @Test
+    fun onboardingScopePage_renders() {
+        val activity = launch(onboardingDone = false)
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "できることと、できないこと", "スマホの設定画面が開きます")
+        assertWrappedWithinScreen(activity)
+        capture(activity.window.decorView, "onboardingScopePage")
+    }
+
+    @Test
+    fun onboardingAllow_staysUntilTheExplanationIsAccepted() {
+        val activity = launch(onboardingDone = false)
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        clickButton(activity, "許可する")
+        val decor = latestDialogDecor()
+        assertTrue(texts(decor).any { it.contains("システム設定の変更") })
+        assertTrue(texts(decor).any { it.contains("戻るボタン") })
+        captureScreen("onboardingWritePreview")
+        clickDialogButton(decor, "やめる")
+        settle(activity.window.decorView)
+        val still = latestDialog()
+        assertTrue(still == null || !still.isShowing)
+        assertNonBlank(activity, "許可のお願い", "あとで")
+        val done = UserRules.read(RuntimeEnvironment.getApplication())
+            .getBoolean("onboarding_done", false)
+        assertEquals(false, done)
+        assertTrue(shadowOf(activity).nextStartedActivity == null)
+    }
+
+    @Test
+    fun onboardingAllow_reportsResultWhenComingBack() {
+        shadowOf(RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        setWriteSettingsAllowed(false)
+        val controller = launchController(onboardingDone = false)
+        var activity = controller.get()
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        clickButton(activity, "許可する")
+        clickDialogAction(latestDialogDecor())
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(Settings.ACTION_MANAGE_WRITE_SETTINGS, started?.action)
+        controller.pause()
+        controller.resume()
+        activity = controller.get()
+        settle(activity.window.decorView)
+        assertTrue(
+            texts(latestDialogDecor()).any { it.contains("まだオンになっていません") },
+        )
+        captureScreen("writeSettingsResult_notYet")
+    }
+
+    @Test
+    fun onboardingAllow_reportsSuccessWhenTheSwitchIsOn() {
+        shadowOf(RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        setWriteSettingsAllowed(true)
+        val controller = launchController(onboardingDone = false)
+        var activity = controller.get()
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        clickButton(activity, "許可する")
+        clickDialogAction(latestDialogDecor())
+        controller.pause()
+        controller.resume()
+        activity = controller.get()
+        settle(activity.window.decorView)
+        assertTrue(texts(latestDialogDecor()).any { it.contains("許可できました") })
+        assertTrue(texts(latestDialogDecor()).any { it.contains("明るさと消灯時間を自動で下げます") })
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w393dp-h915dp", fontScale = 1.3f)
+    fun onboardingLargeFont_wrapsWithoutOrphans() {
+        val activity = launch(onboardingDone = false)
+        assertOnboardingHierarchy(activity)
+        assertWrappedWithinScreen(activity)
+        capture(activity.window.decorView, "onboardingLargeFont")
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "スマホの設定画面が開きます")
+        assertWrappedWithinScreen(activity)
+        capture(activity.window.decorView, "onboardingLargeFontScope")
+        clickButton(activity, "次へ")
+        assertWrappedWithinScreen(activity)
+        assertNonBlank(activity, "許可のお願い", "あとで")
+        clickButton(activity, "あとで")
+        val root = activity.window.decorView
+        for (tv in allViews(root).filterIsInstance<TextView>()) {
+            val value = tv.text?.toString().orEmpty()
+            if (value.isEmpty()) continue
+            assertTrue("「$value」 draws past the screen at font scale 1.3", tv.right <= root.width + 1 && tv.left >= -1)
+            val layout = tv.layout ?: continue
+            assertEquals("clipped 「$value」", value.length, layout.getLineEnd(layout.lineCount - 1))
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w393dp-h915dp-night")
+    fun onboardingAndHome_darkModeStaysReadable() {
+        val activity = launch(onboardingDone = false)
+        val night = activity.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        assertEquals(android.content.res.Configuration.UI_MODE_NIGHT_YES, night)
+        val key = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .first { it.text.toString() == "何もしなくても、電池が持つ。" }
+        assertTrue(
+            "dark mode text should stay light",
+            android.graphics.Color.luminance(key.currentTextColor) > 0.5f,
+        )
+        assertWrappedWithinScreen(activity)
+        capture(activity.window.decorView, "onboardingDark")
+        clickButton(activity, "次へ")
+        clickButton(activity, "次へ")
+        assertNonBlank(activity, "許可のお願い", "あとで")
+        clickButton(activity, "あとで")
+        val percent = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .first { it.tag == "home:percent" }
+        assertTrue(
+            "dark mode percent should stay light",
+            android.graphics.Color.luminance(percent.currentTextColor) > 0.5f,
+        )
+        capture(activity.window.decorView, "homeDark")
+    }
+
+    private fun assertOnboardingHierarchy(activity: MainActivity) {
+        val views = allViews(activity.window.decorView).filterIsInstance<TextView>()
+        val key = views.first { it.text.toString() == "何もしなくても、電池が持つ。" }
+        val sub = views.first { it.text.toString() == "自動でできること" }
+        val body = views.first { it.text.toString().startsWith("残量が減ったら") }
+        assertTrue("the promise must be larger than the section heading", key.textSize > sub.textSize)
+        assertTrue("the promise must be larger than the body", key.textSize > body.textSize)
+        assertTrue(
+            "light mode text should stay dark",
+            android.graphics.Color.luminance(key.currentTextColor) < 0.45f,
+        )
+    }
+
+    /** No fixed line break, no one-character line, nothing drawn past the screen. */
+    private fun assertWrappedWithinScreen(activity: MainActivity) {
+        val root = activity.window.decorView
+        for (tv in allViews(root).filterIsInstance<TextView>()) {
+            val value = tv.text?.toString().orEmpty()
+            if (value.isEmpty()) continue
+            val desc = tv.contentDescription?.toString().orEmpty()
+            if (desc.startsWith("ステップ")) continue
+            assertFalse("hard line break in 「$value」", value.contains("\n"))
+            assertTrue("「$value」 draws past the right edge", tv.right <= root.width + 1)
+            assertTrue("「$value」 draws past the left edge", tv.left >= -1)
+            val layout = tv.layout ?: continue
+            assertEquals(
+                "clipped 「$value」",
+                value.length,
+                layout.getLineEnd(layout.lineCount - 1),
+            )
+            if (layout.lineCount > 1) {
+                for (i in 0 until layout.lineCount) {
+                    val line = value.subSequence(layout.getLineStart(i), layout.getLineEnd(i)).toString().trim()
+                    assertTrue("orphan line 「$line」 in 「$value」", line.length > 2)
+                }
+            }
+        }
+    }
+
+    /** Settings.System.canWrite follows the WRITE_SETTINGS app-op. */
+    private fun setWriteSettingsAllowed(allowed: Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        val mode = if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_IGNORED
+        val shadow = shadowOf(appOps)
+        val uid = Process.myUid()
+        // canWrite checks this op against the calling op package name.
+        val packages = listOf(context.packageName, context.opPackageName).distinct()
+        for (pkg in packages) {
+            shadow.setMode(AppOpsManager.OPSTR_WRITE_SETTINGS, uid, pkg, mode)
+        }
+    }
+
+    private fun clickDialogButton(decor: View, text: String) {
+        val button = allViews(decor).filterIsInstance<Button>().firstOrNull { it.text.toString() == text }
+        assertTrue("dialog button '$text' not found", button != null)
+        button!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }
