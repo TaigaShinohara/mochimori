@@ -281,7 +281,7 @@ object DioramaArt {
     val COOL_PROP_SEATS: Map<HeatScene.CoolObject, PropSeat> = mapOf(
         // Back layer: planted behind the battery silhouette
         HeatScene.CoolObject.PARASOL to PropSeat(
-            anchorX = 0.73f, anchorBottomY = 0.59f, maxWFrac = 0.58f, maxHFrac = 0.70f,
+            anchorX = 0.76f, anchorBottomY = 0.56f, maxWFrac = 0.56f, maxHFrac = 0.68f,
             layer = StageLayer.BACK, castShadow = false,
         ),
         HeatScene.CoolObject.WINDBELL to PropSeat(
@@ -293,7 +293,7 @@ object DioramaArt {
             layer = StageLayer.BACK, castShadow = true, shadowScaleX = 0.80f, shadowAlpha = 55,
         ),
         HeatScene.CoolObject.FAN to PropSeat(
-            anchorX = 0.80f, anchorBottomY = 0.79f, maxWFrac = 0.28f, maxHFrac = 0.39f,
+            anchorX = 0.81f, anchorBottomY = 0.77f, maxWFrac = 0.26f, maxHFrac = 0.37f,
             layer = StageLayer.FRONT, castShadow = true, shadowScaleX = 0.68f, shadowAlpha = 55,
         ),
         // Front layer: seated on the front half of the pedestal
@@ -354,18 +354,18 @@ object DioramaArt {
             minLevel = 3, stageScale = 1.05f,
         ),
         FlameSeat(
-            PropSeat(0.66f, 0.79f, 0.15f, 0.23f, StageLayer.FRONT, castShadow = true, shadowScaleX = 0.70f, shadowAlpha = 40),
+            PropSeat(0.63f, 0.80f, 0.14f, 0.21f, StageLayer.FRONT, castShadow = true, shadowScaleX = 0.70f, shadowAlpha = 40),
             minLevel = 3, stageScale = 0.95f,
         ),
         FlameSeat(
-            PropSeat(0.34f, 0.79f, 0.15f, 0.22f, StageLayer.FRONT, castShadow = true, shadowScaleX = 0.70f, shadowAlpha = 40),
-            minLevel = 3, stageScale = 0.90f,
+            PropSeat(0.36f, 0.78f, 0.11f, 0.16f, StageLayer.FRONT, castShadow = true, shadowScaleX = 0.70f, shadowAlpha = 36),
+            minLevel = 3, stageScale = 0.85f,
         ),
     )
 
     /** Sculpted steam curl rising from the silver terminal cap (Stage 0 only). */
     val STEAM_SEAT = PropSeat(
-        anchorX = 0.50f, anchorBottomY = 0.02f, maxWFrac = 0.22f, maxHFrac = 0.26f,
+        anchorX = 0.50f, anchorBottomY = 0.045f, maxWFrac = 0.22f, maxHFrac = 0.26f,
         layer = StageLayer.CAP_TOP, castShadow = false,
     )
 
