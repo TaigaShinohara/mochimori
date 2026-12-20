@@ -23,8 +23,8 @@ android {
         applicationId = "com.taigashinohara.mochimori"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "0.4.13"
+        versionCode = 47
+        versionName = "0.4.14"
         // Keep only Japanese and English strings; strips 70+ unused Material/AndroidX locales.
         // (PR #2 used androidResources.localeFilters, which needs AGP 8.8+; this
         // project is on AGP 8.7.3, so the equivalent resConfigs is used instead.)

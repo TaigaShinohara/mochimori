@@ -92,4 +92,8 @@
         <!-- windowLightStatusBar is set in code per night mode (a values-night
              style would replace, not merge, this whole theme). -->
     </style>
+    <style name="WorkshopTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">26sp</item>
+    </style>
 </resources>

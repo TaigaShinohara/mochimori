@@ -115,7 +115,7 @@ object WidgetFaceRenderer {
         // photograph now.)
         var accent = when (kind) {
             Kind.SAVING, Kind.CHARGING ->
-                attr(R.attr.colorMochiStateCool, Color.rgb(0x02, 0x77, 0xBD))
+                HeatScene.liquidColor(0f)
             Kind.HOT ->
                 attr(R.attr.colorMochiWarning, Color.rgb(0xE6, 0x51, 0x00))
             Kind.UNKNOWN -> attr(
@@ -136,7 +136,10 @@ object WidgetFaceRenderer {
         )
 
         if (INTEGRATED_STAGE) {
-            val spec = DioramaArt.stageSpec(dio.stageBase)
+            val darkTheme = (res.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+            val spec = DioramaArt.miniature(darkTheme)
             val margin = 4f
             val bounds = DioramaArt.computeStageBounds(
                 availLeft = margin,
@@ -152,13 +155,7 @@ object WidgetFaceRenderer {
             val bodyW = stage.width() * spec.bodyWidthFrac
             val k = (bodyW / 156f).coerceAtLeast(0.32f)
             val u: (Float) -> Float = { v -> v * k }
-            val darkTheme = (res.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-
-            if (DioramaArt.STAGE_PROPS_READY) {
-                DioramaArt.drawStagePedestalShadow(canvas, stage, spec, darkTheme)
-                drawStageProps(canvas, res, dio, scene, kind, stage, DioramaArt.StageLayer.BACK, darkTheme)
-            }
+            DioramaArt.drawStagePedestalShadow(canvas, stage, spec, darkTheme)
             drawLiquid(canvas, kind, level, accent, win, spec.winRadiusRatio, u)
             DioramaArt.drawInto(canvas, res, spec.bodyPart, stage)
             if (kind == Kind.CHARGING) {
@@ -169,15 +166,6 @@ object WidgetFaceRenderer {
                 )
             }
             DioramaArt.drawStageFace(canvas, res, stage, spec, DioramaArt.Part.EYES_OPEN, dio.mouth)
-            if (DioramaArt.STAGE_PROPS_READY) {
-                drawStageProps(canvas, res, dio, scene, kind, stage, DioramaArt.StageLayer.FRONT, darkTheme)
-                if (dio.steam) {
-                    DioramaArt.drawGrounded(
-                        canvas, res, DioramaArt.Part.STEAM, stage, DioramaArt.STEAM_SEAT,
-                        alpha = 220, darkTheme = darkTheme,
-                    )
-                }
-            }
             return
         }
 
@@ -327,6 +315,7 @@ object WidgetFaceRenderer {
         val clip = Path().apply { addRoundRect(win, radius, radius, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(clip)
+        canvas.drawColor(0xFFD6E7EA.toInt())
 
         // Subtle glass cavity cylindrical shading (visible above liquid too)
         fill.shader = LinearGradient(
@@ -517,53 +506,6 @@ object WidgetFaceRenderer {
         )
         fill.shader = null
         canvas.restore()
-    }
-
-    /** Still-frame integrated-stage props matching BatteryFaceView's exact layer & seat specs. */
-    private fun drawStageProps(
-        canvas: Canvas,
-        res: Resources,
-        dio: DioramaScene.Decision,
-        scene: HeatScene.Scene?,
-        kind: Kind,
-        stage: RectF,
-        layer: DioramaArt.StageLayer,
-        darkTheme: Boolean,
-    ) {
-        if (kind == Kind.UNKNOWN) return
-        val flameLevel = DioramaArt.flameStageLevel(dio.flame)
-        if (flameLevel > 0) {
-            val flamePart = DioramaArt.flamePart(dio.flame)
-            val levelScale = DioramaArt.flameStageScale(dio.flame)
-            if (flamePart != null) {
-                for (f in DioramaArt.STAGE_FLAME_SEATS) {
-                    if (f.seat.layer != layer || flameLevel < f.minLevel) continue
-                    DioramaArt.drawGrounded(
-                        canvas, res, flamePart, stage, f.seat,
-                        scale = levelScale * f.stageScale,
-                        darkTheme = darkTheme,
-                    )
-                }
-            }
-        }
-        if (scene != null && scene.objects.isNotEmpty()) {
-            for (obj in COOL_OBJECTS) {
-                if (obj !in scene.objects) continue
-                val seat = DioramaArt.COOL_PROP_SEATS[obj] ?: continue
-                if (seat.layer != layer) continue
-                DioramaArt.drawGrounded(
-                    canvas, res, DioramaArt.coolObjectPart(obj),
-                    stage, seat, darkTheme = darkTheme,
-                )
-            }
-        }
-        if (layer == DioramaArt.StageLayer.FRONT && dio.decorations) {
-            for ((part, seat) in DioramaArt.DECOR_SEATS) {
-                DioramaArt.drawGrounded(
-                    canvas, res, part, stage, seat, darkTheme = darkTheme,
-                )
-            }
-        }
     }
 
     /** The still's flames: the stage's image at the live face's

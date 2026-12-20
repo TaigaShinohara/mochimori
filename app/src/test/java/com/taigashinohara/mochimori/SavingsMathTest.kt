@@ -218,6 +218,11 @@ class SavingsMathTest {
         val since = 1_000L
         assertEquals(null, SavingsMath.formatMonthlyYen(100.0, 0L, day))
         assertEquals(null, SavingsMath.formatMonthlyYen(100.0, since, since + day - 1))
+        // 10 Wh in 3 days costs 0.31 yen, equivalent to 3.10 yen over 30 days.
+        assertEquals(
+            "1か月あたり 約3円",
+            SavingsMath.formatMonthlyYen(10.0, since, since + 3 * day),
+        )
         // 100 Wh is 3 yen. Over exactly 30 days that is 3 yen a month.
         assertEquals(
             "1か月あたり 約3円",

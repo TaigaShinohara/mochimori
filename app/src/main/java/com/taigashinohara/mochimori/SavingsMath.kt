@@ -262,9 +262,8 @@ object SavingsMath {
         if (trackedSinceMs <= 0L || nowMs <= trackedSinceMs) return null
         val days = (nowMs - trackedSinceMs) / 86_400_000.0
         if (days < 1.0) return null
-        val yen = yenFor(totalWh)
-        if (yen < 1) return "1か月あたりは 1円未満"
-        val perMonth = floor(yen * 30.0 / days).toInt()
+        // Prorate before truncating, so fractions of a yen still count.
+        val perMonth = yenFor(totalWh * 30.0 / days)
         return if (perMonth < 1) "1か月あたりは 1円未満" else "1か月あたり 約${perMonth}円"
     }
 }

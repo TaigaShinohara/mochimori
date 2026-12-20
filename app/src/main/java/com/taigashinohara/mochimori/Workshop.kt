@@ -1,0 +1,54 @@
+package com.taigashinohara.mochimori
+
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.Paint
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.view.View
+import androidx.core.content.res.ResourcesCompat
+
+/** One theme-specific plate per activity. Intrinsic pixels must never size a control. */
+internal class Workshop(private val res: Resources) {
+    private val plate = BitmapFactory.decodeResource(res, R.drawable.woodland)
+    private val wood = Bitmap.createBitmap(plate, 0, plate.height / 2, plate.width, plate.height / 2)
+    private val wash = ResourcesCompat.getColor(res, R.color.wood_wash, null)
+
+    private val skyStrip = Bitmap.createBitmap(plate, 0, 0, plate.width, 100)
+
+    fun sky() = LayerDrawable(arrayOf(
+        object : BitmapDrawable(res, skyStrip) {
+            override fun getIntrinsicHeight() = -1
+            override fun getIntrinsicWidth() = -1
+        },
+        ColorDrawable(ResourcesCompat.getColor(res, R.color.m3_surface, null)).apply { alpha = 148 },
+    ))
+
+    fun shelf() = LayerDrawable(arrayOf(
+        tabletop(),
+        requireNotNull(ResourcesCompat.getDrawable(res, R.drawable.shelf, null)),
+    ))
+
+    fun tabletop(face: View? = null): BitmapDrawable = object : BitmapDrawable(res, wood) {
+        private val scene = Rect()
+        private val tint = Paint().apply { color = wash }
+        override fun getIntrinsicHeight() = -1
+        override fun getIntrinsicWidth() = -1
+
+        override fun draw(canvas: Canvas) {
+            super.draw(canvas)
+            canvas.drawRect(bounds, tint)
+            // The photographed horizon is at 40%. Keep it behind the base even
+            // when the checklist opens and the model's slot shrinks.
+            if (face != null && face.height > 0) {
+                val height = ((face.top + face.height * 0.76f) / 0.40f).toInt()
+                scene.set(0, 0, bounds.width(), height)
+                canvas.drawBitmap(plate, null, scene, paint)
+            }
+        }
+    }
+}
