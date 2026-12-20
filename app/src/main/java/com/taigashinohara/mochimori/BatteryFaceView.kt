@@ -295,7 +295,7 @@ class BatteryFaceView @JvmOverloads constructor(
             if (field == value) return
             field = value
             if (INTEGRATED_STAGE && lastW > 0 && lastH > 0) {
-                val spec = DioramaArt.stageSpec(currentDecision(currentKind()).stageBase)
+                val spec = DioramaArt.miniature(isDarkTheme())
                 if (spec != activeSpec) updateGeometry(lastW, lastH, spec)
             }
             invalidate()
@@ -500,7 +500,7 @@ class BatteryFaceView @JvmOverloads constructor(
     // Since v0.4.0 these colours feed ONLY the liquid (the shell,
     // cavity, cap and bolt they used to paint are in the body
     // photograph now).
-    private val cool = MaterialColors.getColor(context, R.attr.colorMochiStateCool, Color.rgb(0x02, 0x77, 0xBD))
+    private val cool = HeatScene.liquidColor(0f)
     private val hot = MaterialColors.getColor(context, R.attr.colorMochiWarning, Color.rgb(0xE6, 0x51, 0x00))
     private val neutral = MaterialColors.getColor(
         context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.rgb(0x90, 0x90, 0x90),
@@ -691,7 +691,7 @@ class BatteryFaceView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         lastW = w
         lastH = h
-        val spec = DioramaArt.stageSpec(currentDecision(currentKind()).stageBase)
+        val spec = DioramaArt.miniature(isDarkTheme())
         updateGeometry(w, h, spec)
     }
 
@@ -1063,15 +1063,12 @@ class BatteryFaceView @JvmOverloads constructor(
         val palette = paletteFor(kind)
         if (INTEGRATED_STAGE) {
             val dio = currentDecision(kind)
-            val spec = DioramaArt.stageSpec(dio.stageBase)
+            val spec = DioramaArt.miniature(isDarkTheme())
             if (spec != activeSpec && lastW > 0 && lastH > 0) {
                 updateGeometry(lastW, lastH, spec)
             }
             val dark = isDarkTheme()
-            if (DioramaArt.STAGE_PROPS_READY) {
-                DioramaArt.drawStagePedestalShadow(canvas, stageRect, spec, dark)
-                drawStageProps(canvas, dio, kind, DioramaArt.StageLayer.BACK, dark)
-            }
+            DioramaArt.drawStagePedestalShadow(canvas, stageRect, spec, dark)
             drawLiquid(canvas, palette, kind)
             DioramaArt.drawInto(canvas, resources, spec.bodyPart, stageRect)
             if (kind == FaceKind.CHARGING) {
@@ -1079,12 +1076,6 @@ class BatteryFaceView @JvmOverloads constructor(
             }
             val eyes = if (blinkScale() < 0.55f) DioramaArt.Part.EYES_CLOSED else DioramaArt.Part.EYES_OPEN
             DioramaArt.drawStageFace(canvas, resources, stageRect, spec, eyes, dio.mouth)
-            if (DioramaArt.STAGE_PROPS_READY) {
-                drawStageProps(canvas, dio, kind, DioramaArt.StageLayer.FRONT, dark)
-                if (dio.steam) {
-                    drawStageSteam(canvas, dark)
-                }
-            }
             return
         }
         if (MINIMAL_SCENE) {
@@ -1132,71 +1123,6 @@ class BatteryFaceView @JvmOverloads constructor(
         if (dio.sweat) drawSweat(canvas)
         if (dio.steam) drawSteam(canvas)
         if (dio.decorations) drawDecorations(canvas)
-    }
-
-    /**
-     * Draws integrated-stage surrounding props for one depth [layer]
-     * (`BACK` behind the battery, `FRONT` on the front half of the pedestal).
-     * Cooling objects and grounded 7/7 rewards stay stationary; flames
-     * breathe gently anchored at their foot. Floating stickers (sweat /
-     * sparkle / snowflake) are omitted on the integrated stage.
-     */
-    private fun drawStageProps(
-        canvas: Canvas,
-        dio: DioramaScene.Decision,
-        kind: FaceKind,
-        layer: DioramaArt.StageLayer,
-        darkTheme: Boolean,
-    ) {
-        if (kind == FaceKind.UNKNOWN) return
-        val scene = heatScene
-        val flameLevel = DioramaArt.flameStageLevel(dio.flame)
-        if (flameLevel > 0) {
-            val flamePart = DioramaArt.flamePart(dio.flame)
-            val levelScale = DioramaArt.flameStageScale(dio.flame)
-            if (flamePart != null) {
-                for (i in DioramaArt.STAGE_FLAME_SEATS.indices) {
-                    val f = DioramaArt.STAGE_FLAME_SEATS[i]
-                    if (f.seat.layer != layer || flameLevel < f.minLevel) continue
-                    val pulse = 1f + 0.04f * sin(splashClock * 2.5f + i * 1.7f)
-                    DioramaArt.drawGrounded(
-                        canvas, resources, flamePart, stageRect, f.seat,
-                        scale = levelScale * f.stageScale * pulse,
-                        darkTheme = darkTheme,
-                    )
-                }
-            }
-        }
-        if (scene != null && scene.objects.isNotEmpty()) {
-            for (obj in COOL_OBJECTS) {
-                if (obj !in scene.objects) continue
-                val seat = DioramaArt.COOL_PROP_SEATS[obj] ?: continue
-                if (seat.layer != layer) continue
-                DioramaArt.drawGrounded(
-                    canvas, resources, DioramaArt.coolObjectPart(obj),
-                    stageRect, seat, darkTheme = darkTheme,
-                )
-            }
-        }
-        if (layer == DioramaArt.StageLayer.FRONT && dio.decorations) {
-            for ((part, seat) in DioramaArt.DECOR_SEATS) {
-                DioramaArt.drawGrounded(
-                    canvas, resources, part, stageRect, seat, darkTheme = darkTheme,
-                )
-            }
-        }
-    }
-
-    /** Sculpted steam rising gently off the silver cap at Stage 0. */
-    private fun drawStageSteam(canvas: Canvas, darkTheme: Boolean) {
-        val rise = frac(splashClock * 0.11f)
-        val alpha = (190f + 55f * sin(splashClock * 1.7f)).toInt().coerceIn(0, 255)
-        DioramaArt.drawGrounded(
-            canvas, resources, DioramaArt.Part.STEAM, stageRect, DioramaArt.STEAM_SEAT,
-            alpha = alpha,
-            dyPx = -rise * stageRect.height() * 0.025f,
-            darkTheme = darkTheme,
-        )
     }
 
     /** The backdrop board fills the whole face slot (cover-cropped). */
@@ -1562,6 +1488,7 @@ class BatteryFaceView @JvmOverloads constructor(
         canvas.save()
         canvas.clipPath(clipPath)
 
+        canvas.drawColor(0xFFD6E7EA.toInt())
         // Layer 0: Subtle glass cavity cylinder shading
         cavityCylShader?.let {
             liquidPaint.shader = it
@@ -1848,7 +1775,7 @@ class BatteryFaceView @JvmOverloads constructor(
                 availBottom = (slotHDp - bottomZone).coerceAtLeast(topZone + 30f),
                 spec = spec,
                 includePropHeadroom = includePropHeadroom,
-                maxStageH = 296f,
+                maxStageH = 340f,
             )
             return RectF(b.left, b.top, b.right, b.bottom)
         }
