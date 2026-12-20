@@ -1,7 +1,14 @@
 package com.taigashinohara.mochimori
 
 import android.app.Application
+import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 
 /**
  * App entry point.
@@ -18,6 +25,46 @@ import android.content.ComponentCallbacks2
  * docs/GLASS_REVIEW_v0.3.8.md.
  */
 class MochiApp : Application() {
+    private var observing = false
+    private var lastBattery: WidgetBatteryState? = null
+    private var nightMode = 0
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val snapshot = BatterySnapshot.read(context, intent)
+            val state = WidgetBatteryState(snapshot)
+            if (state == lastBattery) return
+            lastBattery = state
+            WidgetUpdater.updateAll(context, snapshot)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val provider = ComponentName(this, MochiWidgetProvider::class.java)
+        observeWidgets(AppWidgetManager.getInstance(this)?.getAppWidgetIds(provider)?.isNotEmpty() == true)
+    }
+
+    // A system-only sticky broadcast. No polling, foreground service or extra alarm.
+    fun observeWidgets(enabled: Boolean) {
+        if (enabled == observing) return
+        observing = enabled
+        if (enabled) {
+            registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } else {
+            unregisterReceiver(batteryReceiver)
+            lastBattery = null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val next = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (observing && next != nightMode) WidgetUpdater.updateAll(this)
+        nightMode = next
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
@@ -29,4 +76,15 @@ class MochiApp : Application() {
         super.onLowMemory()
         DioramaArt.clearCache()
     }
+}
+
+// Ignore voltage, charge counter and small temperature fluctuations.
+internal data class WidgetBatteryState(
+    val percent: Int?,
+    val charging: Boolean,
+    val hot: Boolean,
+) {
+    constructor(snapshot: BatterySnapshot) : this(
+        snapshot.levelPercent.takeIf { snapshot.levelKnown }, snapshot.charging, snapshot.isHot,
+    )
 }

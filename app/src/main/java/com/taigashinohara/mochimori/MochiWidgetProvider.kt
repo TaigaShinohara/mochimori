@@ -13,6 +13,14 @@ import android.os.Bundle
  */
 class MochiWidgetProvider : AppWidgetProvider() {
 
+    override fun onEnabled(context: Context) {
+        (context.applicationContext as MochiApp).observeWidgets(true)
+    }
+
+    override fun onDisabled(context: Context) {
+        (context.applicationContext as MochiApp).observeWidgets(false)
+    }
+
     override fun onUpdate(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) WidgetUpdater.updateOne(context, mgr, id)
     }

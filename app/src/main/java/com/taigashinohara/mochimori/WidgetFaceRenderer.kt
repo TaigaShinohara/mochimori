@@ -1,6 +1,7 @@
 package com.taigashinohara.mochimori
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -81,6 +82,8 @@ object WidgetFaceRenderer {
         state: BatteryJudge.State,
         levelPercent: Int,
         scene: HeatScene.Scene? = null,
+        darkTheme: Boolean = context.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
     ): Bitmap {
         val kind = when (state) {
             BatteryJudge.State.SAVING -> Kind.SAVING
@@ -95,11 +98,11 @@ object WidgetFaceRenderer {
         val bitmap = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.scale(pxW / VW, pxH / VH)
-        draw(canvas, context, kind, levelPercent.coerceIn(0, 100), scene)
+        draw(canvas, context, kind, levelPercent.coerceIn(0, 100), scene, darkTheme)
         return bitmap
     }
 
-    private fun draw(canvas: Canvas, context: Context, kind: Kind, level: Int, scene: HeatScene.Scene?) {
+    private fun draw(canvas: Canvas, context: Context, kind: Kind, level: Int, scene: HeatScene.Scene?, darkTheme: Boolean) {
         val res = context.resources
         val themed = ContextThemeWrapper(context, R.style.Theme_MochiMori)
 
@@ -136,9 +139,6 @@ object WidgetFaceRenderer {
         )
 
         if (INTEGRATED_STAGE) {
-            val darkTheme = (res.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-
             val spec = DioramaArt.miniature(darkTheme)
             val margin = 4f
             val bounds = DioramaArt.computeStageBounds(

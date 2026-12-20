@@ -2,4 +2,5 @@
 <resources>
     <!-- Widget picker description (v0.3.12). -->
     <string name="widget_description">電池の状態を静かに見守ります</string>
+    <string name="widget_sample_percent" translatable="false">76%</string>
 </resources>

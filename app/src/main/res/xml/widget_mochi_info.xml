@@ -5,8 +5,7 @@
     resizable in both directions.
   - updatePeriodMillis 1800000 = 30 min, the platform minimum. The app's
     own ~15 min periodic check also refreshes the widget (see
-    WidgetUpdater); there is no faster or instant update, by design and
-    by platform rule.
+    WidgetUpdater) as a fallback when the process is not running.
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="110dp"
@@ -17,7 +16,8 @@
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_mochi"
-    android:previewLayout="@layout/widget_mochi"
+    android:previewImage="@drawable/widget_preview"
+    android:previewLayout="@layout/widget_preview"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
     android:description="@string/widget_description" />
