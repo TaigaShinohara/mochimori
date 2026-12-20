@@ -4,6 +4,7 @@ import android.content.res.Resources
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Paint
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ColorDrawable
@@ -27,6 +28,22 @@ internal class Workshop(private val res: Resources) {
         },
         ColorDrawable(ResourcesCompat.getColor(res, R.color.m3_surface, null)).apply { alpha = 148 },
     ))
+
+    // The horizon behind the title fades to the surface colour beneath the text.
+    private val landscape = Rect(0, plate.height / 5, plate.width, plate.height * 2 / 5)
+
+    fun horizon(): LayerDrawable {
+        val surface = ResourcesCompat.getColor(res, R.color.m3_surface, null)
+        return LayerDrawable(arrayOf(
+            object : BitmapDrawable(res, plate) {
+                override fun draw(canvas: Canvas) = canvas.drawBitmap(plate, landscape, bounds, paint)
+                override fun getIntrinsicHeight() = -1
+                override fun getIntrinsicWidth() = -1
+            },
+            GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(surface, surface, surface and 0x00ffffff)),
+        ))
+    }
 
     fun shelf() = LayerDrawable(arrayOf(
         tabletop(),

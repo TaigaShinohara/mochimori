@@ -10,6 +10,7 @@ import android.os.Process
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.children
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ScrollView
@@ -239,6 +240,24 @@ class MainActivityScreenTest {
         assertTrue("level strip not found on home", strip != null)
         strip!!.performClick()
         settle(root)
+    }
+
+    @Test
+    fun toolbarArtworkFollowsNavigationWithoutAddingFocusTargets() {
+        val activity = launch(onboardingDone = true)
+        val art = toolbar(activity).children.filterIsInstance<android.widget.ImageView>()
+            .single { it !is ImageButton }
+        assertEquals(View.GONE, art.visibility)
+        openSettings(activity)
+        assertEquals(View.VISIBLE, art.visibility)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, art.importantForAccessibility)
+        assertFalse(art.isClickable)
+        pressBack(activity)
+        assertEquals(View.GONE, art.visibility)
+        selectTab(activity, R.id.nav_tips)
+        assertEquals(View.VISIBLE, art.visibility)
+        selectTab(activity, R.id.nav_home)
+        assertEquals(View.GONE, art.visibility)
     }
 
     // ---------- Screenshot tests (Roborazzi goldens) ----------
