@@ -114,6 +114,11 @@ object WidgetUpdater {
         )
     }
 
+    // Preserve room for the face and percentage. The update time is always
+    // part of the root description, including when the visual line is hidden.
+    internal fun fitsTimestamp(widthDp: Int, heightDp: Int, fontScale: Float): Boolean =
+        if (fontScale >= 1.4f) widthDp >= 144 && heightDp >= 180 else heightDp >= 150
+
     private fun applyPrepared(
         context: Context,
         mgr: AppWidgetManager,
@@ -133,8 +138,13 @@ object WidgetUpdater {
         views.setTextViewText(R.id.widget_percent, prepared.percentText)
         views.setContentDescription(R.id.widget_root, prepared.contentDescription)
         views.setTextViewText(R.id.widget_updated, prepared.updatedText)
-        val height = mgr.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-        views.setViewVisibility(R.id.widget_updated, if (height >= 150) View.VISIBLE else View.GONE)
+        val options = mgr.getAppWidgetOptions(appWidgetId)
+        val showTime = fitsTimestamp(
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+            context.resources.configuration.fontScale,
+        )
+        views.setViewVisibility(R.id.widget_updated, if (showTime) View.VISIBLE else View.GONE)
         views.setOnClickPendingIntent(R.id.widget_root, prepared.launchIntent)
         mgr.updateAppWidget(appWidgetId, views)
     }

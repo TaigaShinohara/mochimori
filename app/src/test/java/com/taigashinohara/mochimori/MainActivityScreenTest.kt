@@ -260,6 +260,79 @@ class MainActivityScreenTest {
         assertEquals(View.GONE, art.visibility)
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h568dp", fontScale = 2f)
+    fun narrowLargeTextKeepsActionsAndChecklistNamesReadable() {
+        val activity = launchWithBattery()
+        val scroll = contentScroll(activity)
+        val toggle = scroll.findViewWithTag<View>("home:checklist:false")
+        assertTrue(toggle.contentDescription.contains("節電チェック"))
+        toggle.performClick()
+        settle(activity.window.decorView)
+        val expanded = contentScroll(activity)
+        val rows = allViews(expanded).filter { it.tag is SavingChecklist.Item }
+        assertTrue(rows.isNotEmpty())
+        for (row in rows) {
+            assertTrue(row.isClickable)
+            assertTrue(row.contentDescription.isNotEmpty())
+            assertNoTruncation(row)
+        }
+        assertNoTruncation(expanded.findViewWithTag("home:level"))
+        assertNoTruncation(expanded.findViewWithTag("home:details"))
+        openSettings(activity)
+        assertNoTruncation(contentScroll(activity))
+    }
+
+    private fun assertNoTruncation(root: View) {
+        for (tv in allViews(root).filterIsInstance<TextView>()) {
+            if (!tv.isShown || tv.text.isNullOrBlank()) continue
+            val layout = requireNotNull(tv.layout)
+            val message = "clipped: ${tv.text}"
+            assertTrue(message, tv.width > 0 && tv.height > 0 && layout.lineCount > 0)
+            val last = layout.lineCount - 1
+            assertEquals(message, tv.text.length, layout.getLineEnd(last))
+            assertEquals(message, 0, layout.getEllipsisCount(last))
+            assertTrue(message, layout.height <= tv.height)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp", fontScale = 1.5f)
+    fun tabletBoundsTextAndRetainsTheFullBackdrop() {
+        val activity = launchWithBattery()
+        for (id in listOf(R.id.nav_home, R.id.nav_tips)) {
+            selectTab(activity, id)
+            val scroll = contentScroll(activity)
+            val column = scroll.getChildAt(0)
+            assertEquals(scroll.width, column.width)
+            assertTrue(column.width - column.paddingLeft - column.paddingRight <=
+                561 * activity.resources.displayMetrics.density)
+            assertNoTruncation(column)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun lowBatteryAndHeatKeepDetailsAboveNavigation() {
+        for ((level, temp) in listOf(15 to 290, 55 to 420)) {
+            RuntimeEnvironment.getApplication().sendStickyBroadcast(
+                Intent(Intent.ACTION_BATTERY_CHANGED)
+                    .putExtra(android.os.BatteryManager.EXTRA_LEVEL, level)
+                    .putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                    .putExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, temp)
+                    .putExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_DISCHARGING),
+            )
+            val controller = launchController(onboardingDone = true)
+            val activity = controller.get()
+            val details = contentScroll(activity).findViewWithTag<View>("home:details")
+            val rect = android.graphics.Rect()
+            assertTrue(details.getGlobalVisibleRect(rect))
+            assertEquals("details at $level%", details.height, rect.height())
+            controller.pause().stop().destroy()
+        }
+    }
+
     // ---------- Screenshot tests (Roborazzi goldens) ----------
 
     @Test

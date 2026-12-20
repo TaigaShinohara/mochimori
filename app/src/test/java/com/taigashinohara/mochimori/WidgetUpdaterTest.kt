@@ -17,6 +17,14 @@ import org.junit.Test
  * beside the title, never instead of it) still applies there.
  */
 class WidgetUpdaterTest {
+    @Test fun resizingReservesSpaceForLargeType() {
+        assertEquals(false, WidgetUpdater.fitsTimestamp(110, 110, 1f))
+        assertEquals(true, WidgetUpdater.fitsTimestamp(110, 150, 1f))
+        assertEquals(false, WidgetUpdater.fitsTimestamp(110, 210, 2f))
+        assertEquals(false, WidgetUpdater.fitsTimestamp(210, 150, 1.5f))
+        assertEquals(true, WidgetUpdater.fitsTimestamp(210, 210, 2f))
+    }
+
 
     @Test fun batteryEventsOnlyInvalidateVisibleWidgetChanges() {
         val base = BatterySnapshot(
