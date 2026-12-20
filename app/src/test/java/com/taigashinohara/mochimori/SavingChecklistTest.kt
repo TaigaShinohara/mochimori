@@ -579,10 +579,65 @@ class SavingChecklistTest {
         assertEquals("10つ中8つ できてる", SavingChecklist.summary(SavingChecklist.evaluate(input)))
     }
 
+    @Test fun summaryWithUnknown_countsAddUpWithTheDonut() {
+        // The head line that used to read 「3つ中1つ できてる（4つ確認中）」.
+        // できてる + まだ must equal the judged count (the donut's
+        // denominator), and 確認中 is named as left out of it.
+        val entries = listOf(
+            SavingChecklist.Entry(
+                SavingChecklist.Item.BRIGHTNESS, "画面の明るさ",
+                SavingChecklist.Status.OK, "自動",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.SCREEN_TIMEOUT, "画面が消えるまでの時間",
+                SavingChecklist.Status.NG, "1分",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.TEMPERATURE, "バッテリーの温度",
+                SavingChecklist.Status.NG, "40℃",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.WIFI, "Wi-Fi",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.POWER_SAVER, "省電力モード",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.AUTO_SAVING, "自動節電",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.DARK_THEME, "ダークテーマ",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+        )
+        assertEquals(
+            "分かった3つのうち、できてる1つ・まだ2つ。確認中の4つは含みません",
+            SavingChecklist.summary(entries),
+        )
+        assertEquals(33, SavingChecklist.percent(entries))
+    }
+
+    @Test fun summaryAllUnknown_doesNotInventAScore() {
+        val entries = listOf(
+            SavingChecklist.Entry(
+                SavingChecklist.Item.WIFI, "Wi-Fi",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+            SavingChecklist.Entry(
+                SavingChecklist.Item.LOCATION, "位置情報",
+                SavingChecklist.Status.UNKNOWN, "確認中",
+            ),
+        )
+        assertEquals("2つは確認中", SavingChecklist.summary(entries))
+    }
+
     @Test fun summaryWithUnknown_mentionsChecking() {
         val input = baseInput().copy(brightness = -1, brightnessAuto = null)
         assertEquals(
-            "9つ中9つ できてる（1つ確認中）",
+            "分かった9つは全部できてる。確認中の1つは含みません",
             SavingChecklist.summary(SavingChecklist.evaluate(input)),
         )
     }

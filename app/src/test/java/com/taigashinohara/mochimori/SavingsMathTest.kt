@@ -199,4 +199,43 @@ class SavingsMathTest {
         assertEquals("1円未満", SavingsMath.formatYen(10.0))
         assertEquals("約3円", SavingsMath.formatYen(100.0))
     }
+
+    @Test
+    fun formatPlainSpan_truncatesToDaysOrHours() {
+        // 1 Wh per typical day. Never rounds the estimate up.
+        assertEquals("約5日", SavingsMath.formatPlainSpan(5.0))
+        assertEquals("約5日", SavingsMath.formatPlainSpan(5.9))
+        assertEquals("約1日", SavingsMath.formatPlainSpan(1.0))
+        assertEquals("約12時間", SavingsMath.formatPlainSpan(0.5))
+        assertEquals("約1時間", SavingsMath.formatPlainSpan(1.0 / 24.0))
+        assertEquals("約1時間未満", SavingsMath.formatPlainSpan(0.04))
+        assertEquals("約1時間未満", SavingsMath.formatPlainSpan(0.0))
+    }
+
+    @Test
+    fun formatMonthlyYen_needsADayAndDoesNotRoundUp() {
+        val day = 86_400_000L
+        val since = 1_000L
+        assertEquals(null, SavingsMath.formatMonthlyYen(100.0, 0L, day))
+        assertEquals(null, SavingsMath.formatMonthlyYen(100.0, since, since + day - 1))
+        // 10 Wh in 3 days costs 0.31 yen, equivalent to 3.10 yen over 30 days.
+        assertEquals(
+            "1か月あたり 約3円",
+            SavingsMath.formatMonthlyYen(10.0, since, since + 3 * day),
+        )
+        // 100 Wh is 3 yen. Over exactly 30 days that is 3 yen a month.
+        assertEquals(
+            "1か月あたり 約3円",
+            SavingsMath.formatMonthlyYen(100.0, since, since + 30 * day),
+        )
+        // Over 10 days the same 3 yen is 9 yen a month, truncated.
+        assertEquals(
+            "1か月あたり 約9円",
+            SavingsMath.formatMonthlyYen(100.0, since, since + 10 * day),
+        )
+        assertEquals(
+            "1か月あたりは 1円未満",
+            SavingsMath.formatMonthlyYen(10.0, since, since + 30 * day),
+        )
+    }
 }

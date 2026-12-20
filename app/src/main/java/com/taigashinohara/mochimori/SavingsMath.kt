@@ -49,9 +49,20 @@ object SavingsMath {
     const val AUTO_OFFS_PER_HOUR = 6.0
 
     /** The money conversion's unit price (yen per kWh) — a round
-     *  household-tariff yardstick, shown next to the figure in the
-     *  UI so the basis is never hidden. */
+     *  household-tariff yardstick. The UI leads with yen and keeps
+     *  this unit price on the detail line, so the basis stays
+     *  visible without leading with the unit. */
     const val YEN_PER_KWH = 31
+
+    /**
+     * Plain-language yardstick for a remaining watt-hour amount
+     * (DESIGN §24.2: a typical day of the auto-saving profile
+     * accrues on the order of 1 Wh). Used only to say "about N
+     * days" or "about N hours" to a non-technical reader. The Wh
+     * figure itself stays available for the detail line. The
+     * conversion truncates — an estimate does not round itself up.
+     */
+    const val TYPICAL_WH_PER_DAY = 1.0
 
     /** One check-to-check stretch longer than this is not counted:
      *  the periodic check runs about every 15 minutes, so 30
@@ -223,5 +234,36 @@ object SavingsMath {
     fun formatYen(totalWh: Double): String {
         val yen = yenFor(totalWh)
         return if (yen < 1) "1円未満" else "約${yen}円"
+    }
+
+    /**
+     * A remaining Wh amount as days or hours, at
+     * [TYPICAL_WH_PER_DAY]. 「約5日」 / 「約12時間」 / 「約1時間未満」.
+     * Truncates. Callers add the lead word (「あと」「次まで」).
+     */
+    fun formatPlainSpan(remainingWh: Double): String {
+        val minutes = floor(
+            remainingWh.coerceAtLeast(0.0) / TYPICAL_WH_PER_DAY * 24.0 * 60.0,
+        ).toLong()
+        return when {
+            minutes < 60L -> "約1時間未満"
+            minutes < 24L * 60L -> "約${minutes / 60L}時間"
+            else -> "約${minutes / (24L * 60L)}日"
+        }
+    }
+
+    /**
+     * Yen per 30 days, from the total so far and how long counting
+     * has been running. Null when counting has not been going for
+     * at least a day — a monthly figure from a few minutes would
+     * be a guess. Under one yen it says so, and never rounds up.
+     */
+    fun formatMonthlyYen(totalWh: Double, trackedSinceMs: Long, nowMs: Long): String? {
+        if (trackedSinceMs <= 0L || nowMs <= trackedSinceMs) return null
+        val days = (nowMs - trackedSinceMs) / 86_400_000.0
+        if (days < 1.0) return null
+        // Prorate before truncating, so fractions of a yen still count.
+        val perMonth = yenFor(totalWh * 30.0 / days)
+        return if (perMonth < 1) "1か月あたりは 1円未満" else "1か月あたり 約${perMonth}円"
     }
 }

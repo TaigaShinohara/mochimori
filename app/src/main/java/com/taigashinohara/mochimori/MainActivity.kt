@@ -11,6 +11,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.text.LineBreaker
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -379,6 +380,13 @@ class MainActivity : AppCompatActivity() {
      *  resolved (audit H-2) — launching it immediately would cover the
      *  permission dialog before the user can answer it. */
     private var pendingWriteSettingsRequest = false
+    /** Onboarding 「許可する」 launched the system write-settings
+     *  screen. The result dialog waits until we have actually
+     *  paused (left for that screen) and resumed, so the
+     *  notification-permission dialog's own resume does not
+     *  count as coming back. */
+    private var awaitingWriteSettingsResult = false
+    private var sawPauseSinceWriteLaunch = false
     /** Per-screen scroll positions (transition review L-1): kept
      *  per screen index, so leaving a screen and coming back
      *  restores the place — until v0.4.10 only a rebuild of the
@@ -471,6 +479,7 @@ class MainActivity : AppCompatActivity() {
         const val KEY_LIMIT_OPEN = "state.limitChecklistOpen"
         const val KEY_ONBOARDING_PAGE = "state.onboardingPage"
         const val KEY_PENDING_WRITE = "state.pendingWriteSettingsRequest"
+        const val KEY_AWAITING_WRITE = "state.awaitingWriteSettingsResult"
         const val KEY_FACE_ENTERED = "state.faceEntrancePlayed"
         const val KEY_DIALOG = "state.openDialog"
         const val KEY_GUIDE_ITEM = "state.guideDialogItem"
@@ -481,6 +490,8 @@ class MainActivity : AppCompatActivity() {
         const val DIALOG_GUIDE = "guide"
         const val DIALOG_COOLING = "cooling"
         const val DIALOG_CUSTOM_LEVEL = "customLevel"
+        const val DIALOG_WRITE_PREVIEW = "writePreview"
+        const val DIALOG_WRITE_RESULT = "writeResult"
 
         // Double-tap guard for external settings launches (L-5).
         const val EXTERNAL_LAUNCH_GUARD_MS = 800L
@@ -665,6 +676,7 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(KEY_LIMIT_OPEN, limitChecklistOpen)
         outState.putInt(KEY_ONBOARDING_PAGE, onboardingPage)
         outState.putBoolean(KEY_PENDING_WRITE, pendingWriteSettingsRequest)
+        outState.putBoolean(KEY_AWAITING_WRITE, awaitingWriteSettingsResult)
         outState.putBoolean(KEY_FACE_ENTERED, faceEntrancePlayed)
         outState.putString(KEY_DIALOG, openDialog)
         outState.putInt(KEY_GUIDE_ITEM, guideDialogItem?.ordinal ?: -1)
@@ -682,6 +694,10 @@ class MainActivity : AppCompatActivity() {
         limitChecklistOpen = state.getBoolean(KEY_LIMIT_OPEN, false)
         onboardingPage = state.getInt(KEY_ONBOARDING_PAGE, 0)
         pendingWriteSettingsRequest = state.getBoolean(KEY_PENDING_WRITE, false)
+        awaitingWriteSettingsResult = state.getBoolean(KEY_AWAITING_WRITE, false)
+        // Restored while we were away on the system screen (or
+        // killed there): the next resume is the return.
+        if (awaitingWriteSettingsResult) sawPauseSinceWriteLaunch = true
         faceEntrancePlayed = state.getBoolean(KEY_FACE_ENTERED, false)
         customLevelSliderValue = state.getInt(KEY_SLIDER, 25)
         openDialog = state.getString(KEY_DIALOG)
@@ -734,6 +750,8 @@ class MainActivity : AppCompatActivity() {
                 setLevelAlertValue(value, true)
                 showScreen(1)
             }
+            DIALOG_WRITE_PREVIEW -> showWriteSettingsPreview()
+            DIALOG_WRITE_RESULT -> showWriteSettingsResult()
             DIALOG_GUIDE -> guideDialogItem?.let { item ->
                 val s = snap
                 if (s != null) {
@@ -771,6 +789,12 @@ class MainActivity : AppCompatActivity() {
             dialogRestorePending = false
             reshowRestoredDialog()
         }
+        if (awaitingWriteSettingsResult && sawPauseSinceWriteLaunch) {
+            awaitingWriteSettingsResult = false
+            sawPauseSinceWriteLaunch = false
+            // A restored result dialog is already on screen.
+            if (openDialog != DIALOG_WRITE_RESULT) showWriteSettingsResult()
+        }
         ContextCompat.registerReceiver(
             this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -779,6 +803,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (awaitingWriteSettingsResult) sawPauseSinceWriteLaunch = true
         if (batteryReceiverRegistered) {
             unregisterReceiver(batteryReceiver)
             batteryReceiverRegistered = false
@@ -1157,39 +1182,49 @@ class MainActivity : AppCompatActivity() {
                 // v0.3.24 (noise audit): no app-name headline here —
                 // the toolbar title directly above already says
                 // もち守り on this very screen.
-                col.addView(label("何もしなくても、電池が持つ。", taBodyLarge, literalColor = colorOnSurface))
-                col.addView(label("自動でできること", taTitleMedium, literalColor = colorOnSurface))
-                col.addView(label("残量が減ったら、明るさと消灯時間を\n自動で下げます", taBodyLarge, literalColor = colorOnSurface))
-                col.addView(label("充電80%と発熱は、通知で知らせます", taBodyLarge, literalColor = colorOnSurface))
+                // The promise is the one message of this page, so it
+                // takes the Headline role. Section names stay Title,
+                // and the sentences under them stay Body — and they
+                // wrap on their own (no hard line breaks, which
+                // orphaned a single character at large font scale).
+                col.addView(onboardingText("何もしなくても、電池が持つ。", taHeadline))
+                col.addView(onboardingText("自動でできること", taTitleMedium))
+                col.addView(onboardingText("残量が減ったら、明るさと消灯時間を自動で下げます", taBodyLarge))
+                col.addView(onboardingText("充電80%と発熱は、通知で知らせます", taBodyLarge))
                 col.addView(progressDots(0))
                 col.addView(primaryButton("次へ") { showOnboarding(1) })
             }
             1 -> {
-                col.addView(label("正直な線引き", taTitleLarge, literalColor = colorOnSurface))
-                col.addView(label("1タップでできること", taTitleMedium, literalColor = colorOnSurface))
-                col.addView(label("省電力モードはボタンから\n設定画面を開く", taBodyLarge, literalColor = colorOnSurface))
-                col.addView(label("できないこと", taTitleMedium, literalColor = colorOnSurface))
-                col.addView(label("他のアプリを止めることはできません", taBodyLarge, literalColor = colorOnSurface))
-                col.addView(label("Wi-Fiを勝手に切ることもできません", taBodyLarge, literalColor = colorOnSurface))
+                col.addView(onboardingText("できることと、できないこと", taTitleLarge))
+                col.addView(onboardingText("1タップでできること", taTitleMedium))
+                col.addView(onboardingText(
+                    "省電力モードは、ボタンを押すとスマホの設定画面が開きます",
+                    taBodyLarge,
+                ))
+                col.addView(onboardingText("できないこと", taTitleMedium))
+                col.addView(onboardingText("他のアプリを止めることはできません", taBodyLarge))
+                col.addView(onboardingText("Wi-Fiを勝手に切ることもできません", taBodyLarge))
                 col.addView(progressDots(1))
                 col.addView(primaryButton("次へ") { showOnboarding(2) })
             }
             else -> {
-                col.addView(label("許可のお願い", taTitleLarge, literalColor = colorOnSurface))
-                col.addView(label("「設定の変更」許可があると、\n明るさと消灯時間を自動で調整できます", taBodyLarge, literalColor = colorOnSurface))
-                col.addView(label("許可しなくても、見るだけなら使えます", taBodySmall, literalColor = colorOnSurfaceVariant))
+                col.addView(onboardingText("許可のお願い", taTitleLarge))
+                col.addView(onboardingText(
+                    "明るさと消灯時間を自動で下げるには、設定の許可が要ります。",
+                    taBodyLarge,
+                ))
+                col.addView(onboardingText(
+                    "許可しなくても、見るだけなら使えます。",
+                    taBodySmall,
+                    colorOnSurfaceVariant,
+                ))
                 col.addView(progressDots(2))
                 col.addView(primaryButton("許可する") {
-                    // Audit H-2: this path used to skip the
-                    // notification permission entirely (askNotifications
-                    // = false), so users who pressed the primary button
-                    // never saw the dialog on Android 13+ and no battery
-                    // notification ever arrived. Ask for notifications
-                    // first; the write-settings screen follows once that
-                    // step resolves (see finishOnboarding /
-                    // onRequestPermissionsResult).
-                    pendingWriteSettingsRequest = true
-                    finishOnboarding(askNotifications = true)
+                    // The system screen is a step away from this
+                    // app. Say what will open, and how to come
+                    // back, before leaving. 「あとで」 stays on
+                    // this page and skips the permission.
+                    showWriteSettingsPreview()
                 })
                 col.addView(textButton("あとで") { finishOnboarding() })
             }
@@ -1240,8 +1275,80 @@ class MainActivity : AppCompatActivity() {
         // surfaces never cover each other.
         if (pendingWriteSettingsRequest && !dialogLaunched) {
             pendingWriteSettingsRequest = false
-            requestWriteSettings()
+            requestWriteSettings(trackReturn = true)
         }
+    }
+
+    /**
+     * Onboarding copy: full width of the padded column so the
+     * sentence wraps with the font scale, instead of a fixed
+     * newline that leaves a one-character line.
+     */
+    private fun onboardingText(text: String, appearance: Int, color: Int = colorOnSurface): TextView {
+        val tv = label(text, appearance, literalColor = color)
+        // Balance the lines so a large headline does not leave
+        // one or two characters alone on the last line.
+        tv.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
+        tv.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        return tv
+    }
+
+    /**
+     * Shown in the app, before Android's 「システム設定の変更」
+     * screen. Two plain sentences: which screen opens, which
+     * switch to turn on, and that the back button returns here.
+     * 「やめる」 stays on the permission page.
+     */
+    private fun showWriteSettingsPreview() {
+        openDialog = DIALOG_WRITE_PREVIEW
+        MaterialAlertDialogBuilder(this)
+            .setTitle("設定画面が開きます")
+            .setMessage(
+                "「システム設定の変更」が開きます。\n" +
+                    "「もち守り」のスイッチをオンにして、戻るボタンでこのアプリに戻ってきてください。",
+            )
+            .setPositiveButton("設定を開く") { _, _ ->
+                openDialog = null
+                // Audit H-2: ask for notifications first; the
+                // write-settings screen follows once that step
+                // resolves, so the two system surfaces never cover
+                // each other.
+                pendingWriteSettingsRequest = true
+                finishOnboarding(askNotifications = true)
+            }
+            .setNegativeButton("やめる") { _, _ ->
+                openDialog = null
+            }
+            .setOnDismissListener {
+                if (openDialog == DIALOG_WRITE_PREVIEW) openDialog = null
+            }
+            .show()
+    }
+
+    /** After the user comes back from the system screen. */
+    private fun showWriteSettingsResult() {
+        val granted = Settings.System.canWrite(this)
+        openDialog = DIALOG_WRITE_RESULT
+        val title: String
+        val message: String
+        if (granted) {
+            title = "許可できました"
+            message = "残量が減ると、明るさと消灯時間を自動で下げます。"
+        } else {
+            title = "まだオンになっていません"
+            message = "見るだけなら、このままで使えます。\n設定から、もう一度たのめます。"
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("わかった", null)
+            .setOnDismissListener {
+                if (openDialog == DIALOG_WRITE_RESULT) openDialog = null
+            }
+            .show()
     }
 
     override fun onRequestPermissionsResult(
@@ -1252,7 +1359,7 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == NOTIFICATION_PERMISSION_REQUEST && pendingWriteSettingsRequest) {
             pendingWriteSettingsRequest = false
-            requestWriteSettings()
+            requestWriteSettings(trackReturn = true)
         }
     }
 
@@ -1282,8 +1389,12 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
-    private fun requestWriteSettings() {
+    private fun requestWriteSettings(trackReturn: Boolean = false) {
         if (!claimExternalLaunch()) return
+        if (trackReturn) {
+            awaitingWriteSettingsResult = true
+            sawPauseSinceWriteLaunch = false
+        }
         val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
         startActivity(intent)
     }
@@ -1361,7 +1472,7 @@ class MainActivity : AppCompatActivity() {
         if (!urgent) col.addView(face, faceParams)
 
         val percentLabel = label(
-            if (s.levelKnown) "残量 ${s.levelPercent}%" else "残量 —",
+            if (s.levelKnown) "残量 ${s.levelPercent}%" else "残量を確認中",
             taHeadlineLarge, literalColor = colorOnSurfaceVariant,
         )
         percentLabel.setTypeface(percentLabel.typeface, Typeface.BOLD)
@@ -1533,8 +1644,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val numbersText = listOfNotNull(
-                "温度 ${if (s.tempKnown) "${"%.1f".format(s.tempC)}℃" else "—"}",
-                "明るさ ${if (s.brightness >= 0) "${s.brightness}/255" else "—"}",
+                "温度 ${if (s.tempKnown) "${"%.1f".format(s.tempC)}℃" else "確認中"}",
+                "明るさ ${if (s.brightness >= 0) "${s.brightness}/255" else "確認中"}",
                 if (s.voltageMv > 0) "電圧 ${"%.2f".format(s.voltageMv / 1000f)}V" else null,
             ).joinToString(" ・ ")
             val healthLines = listOfNotNull(
@@ -1633,10 +1744,11 @@ class MainActivity : AppCompatActivity() {
             isClickable = true
             isFocusable = true
             tag = "home:level"
+            val plainLeft = remaining?.let { "あと${SavingsMath.formatPlainSpan(it)}" }
             contentDescription =
                 "節電レベル ${level.level}、${level.name}。" +
-                    (if (remaining != null) {
-                        "次のレベルまで あと約${SavingsMath.formatWh(remaining)}。"
+                    (if (remaining != null && plainLeft != null) {
+                        "次のレベルまで $plainLeft。電気の量だと約${SavingsMath.formatWh(remaining)}。"
                     } else {
                         "いちばん上のレベルです。"
                     }) +
@@ -1653,7 +1765,7 @@ class MainActivity : AppCompatActivity() {
         )
         head.addView(
             label(
-                if (remaining != null) "あと約${SavingsMath.formatWh(remaining)}" else "いちばん上",
+                if (remaining != null) "次まで${SavingsMath.formatPlainSpan(remaining)}" else "いちばん上",
                 taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
             ),
         )
@@ -1694,13 +1806,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
         }
-        // v0.4.9 (noise audit round 2, W11): the heading no longer
-        // repeats （推定） — the estimate label's one home is the
-        // total line directly below, next to the number itself.
+        // Lead with yen (and a month, once counting has run long
+        // enough to say one honestly). Watt-hours and the yen-per-kWh
+        // price stay on the smaller detail line under that.
         val summary = panel(col)
         summary.addView(label("節電の貯金", taTitleLarge, literalColor = colorOnSurface, center = false))
         val total = label(
-            "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
+            "電気代の目安は ${SavingsMath.formatYen(savings.totalWh)}",
             taBodyLarge, literalColor = colorOnSurface, center = false,
         )
         val totalLp = LinearLayout.LayoutParams(
@@ -1709,10 +1821,16 @@ class MainActivity : AppCompatActivity() {
         totalLp.topMargin = dp(12)
         total.layoutParams = totalLp
         summary.addView(total)
+        val monthly = SavingsMath.formatMonthlyYen(
+            savings.totalWh, savings.trackingSinceMs, System.currentTimeMillis(),
+        )
+        if (monthly != null) {
+            summary.addView(label(monthly, taBodyLarge, literalColor = colorOnSurface, center = false))
+        }
         summary.addView(label(
-            "お金にすると ${SavingsMath.formatYen(savings.totalWh)}" +
-                "（${SavingsMath.YEN_PER_KWH}円/kWhで計算）",
-            taBodyMedium, literalColor = colorOnSurfaceVariant, center = false,
+            "電気の量は約${SavingsMath.formatWh(savings.totalWh)}（推定）。" +
+                "計算は、電気1kWhあたり${SavingsMath.YEN_PER_KWH}円の目安です",
+            taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
         ))
         val levelLabel = label(
             "Lv${level.level} ${level.name}", taTitleMedium,
@@ -1737,12 +1855,18 @@ class MainActivity : AppCompatActivity() {
         val remaining = SavingsMath.remainingToNextWh(savings.totalWh)
         summary.addView(label(
             if (remaining != null) {
-                "次のレベルまで あと約${SavingsMath.formatWh(remaining)}"
+                "次のレベルまで あと${SavingsMath.formatPlainSpan(remaining)}"
             } else {
                 "いちばん上のレベルです"
             },
-            taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
+            taBodyLarge, literalColor = colorOnSurface, center = false,
         ))
+        if (remaining != null) {
+            summary.addView(label(
+                "電気の量だと 約${SavingsMath.formatWh(remaining)}",
+                taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
+            ))
+        }
         if (savings.trackingSinceMs > 0L) {
             summary.addView(label(
                 "${monthDayText(savings.trackingSinceMs)}から計測",
@@ -1826,10 +1950,12 @@ class MainActivity : AppCompatActivity() {
                 center = false,
             ).apply { setPadding(0, 0, 0, 0) },
         )
+        val leftWh = (def.thresholdWh - totalWh).coerceAtLeast(0.0)
+        val plainLeft = "あと${SavingsMath.formatPlainSpan(leftWh)}で獲得"
         val sub = when {
             earned && earnedDateMs != null -> "${monthDayText(earnedDateMs)}に獲得"
             earned -> "獲得済み"
-            else -> "あと約${SavingsMath.formatWh(def.thresholdWh - totalWh)}で獲得"
+            else -> plainLeft
         }
         texts.addView(
             label(sub, taBodySmall, literalColor = colorOnSurfaceVariant, center = false)
@@ -1841,7 +1967,11 @@ class MainActivity : AppCompatActivity() {
         )
         row.contentDescription =
             "レベル${def.level}、${def.name}、" +
-                if (earned) "獲得済み" else "あと約${SavingsMath.formatWh(def.thresholdWh - totalWh)}で獲得"
+                if (earned) {
+                    "獲得済み"
+                } else {
+                    "$plainLeft。電気の量だと約${SavingsMath.formatWh(leftWh)}"
+                }
         return row
     }
 
@@ -2029,6 +2159,7 @@ class MainActivity : AppCompatActivity() {
             summary, taBodyMedium,
             literalColor = colorOnSurfaceVariant, center = false,
         )
+        summaryLabel.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
         summaryLabel.setPadding(0, dp(2), 0, 0)
         headTexts.addView(summaryLabel)
         head.addView(
@@ -2101,7 +2232,7 @@ class MainActivity : AppCompatActivity() {
             }
             isClickable = true
             isFocusable = true
-            contentDescription = "限界まで節電は設定で切り替え"
+            contentDescription = "限界まで節電は、設定でオンにできます"
             // Landing (transition review M-5): the settings screen
             // opens with this row's own switch in view, not at the
             // top of the screen — the switch sits in the back half,
@@ -2109,7 +2240,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showScreen(1, landingTag = "limit_mode") }
         }
         val tv = label(
-            "限界まで節電は設定で切り替え", taBodyMedium,
+            "限界まで節電は、設定でオンにできます", taBodyMedium,
             literalColor = colorSecondary, center = false,
         )
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
