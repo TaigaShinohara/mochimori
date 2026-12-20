@@ -5,6 +5,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import java.text.DateFormat
@@ -30,13 +32,13 @@ import java.util.Date
  *    1800000 is the platform minimum, it cannot be shorter),
  *  - whenever the app's own periodic battery check runs
  *    ([BatteryCheckReceiver], ~15 min), it calls [updateAll].
- * There is no instant push: plugging in the charger does not refresh
- * the widget until the next scheduled moment.
+ * While the process is alive, MochiApp also listens for visible battery changes.
  */
 object WidgetUpdater {
 
     private class PreparedUpdate(
         val faceBitmap: android.graphics.Bitmap,
+        val nightBitmap: android.graphics.Bitmap?,
         val percentText: String,
         val contentDescription: String,
         val updatedText: String,
@@ -100,7 +102,12 @@ object WidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return PreparedUpdate(
-            faceBitmap = WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene),
+            faceBitmap = if (Build.VERSION.SDK_INT >= 31) {
+                WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene, false)
+            } else WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene),
+            nightBitmap = if (Build.VERSION.SDK_INT >= 31) {
+                WidgetFaceRenderer.render(context, result.state, snap.levelPercent, scene, true)
+            } else null,
             percentText = if (snap.levelKnown) "${snap.levelPercent}%" else "--%",
             contentDescription = "$levelText、$spokenStatus、$updateTime 更新",
             updatedText = "$updateTime 更新",
@@ -115,7 +122,15 @@ object WidgetUpdater {
         prepared: PreparedUpdate,
     ) {
         val views = RemoteViews(context.packageName, R.layout.widget_mochi)
-        views.setImageViewBitmap(R.id.widget_face, prepared.faceBitmap)
+        // Let the launcher choose the matching scene even after our process dies.
+        if (Build.VERSION.SDK_INT >= 31 && prepared.nightBitmap != null) {
+            views.setIcon(
+                R.id.widget_face, "setImageIcon",
+                Icon.createWithBitmap(prepared.faceBitmap), Icon.createWithBitmap(prepared.nightBitmap),
+            )
+        } else {
+            views.setImageViewBitmap(R.id.widget_face, prepared.faceBitmap)
+        }
         views.setTextViewText(R.id.widget_percent, prepared.percentText)
         views.setContentDescription(R.id.widget_root, prepared.contentDescription)
         views.setTextViewText(R.id.widget_updated, prepared.updatedText)

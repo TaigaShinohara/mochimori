@@ -1,6 +1,7 @@
 package com.taigashinohara.mochimori
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 /**
@@ -16,6 +17,19 @@ import org.junit.Test
  * beside the title, never instead of it) still applies there.
  */
 class WidgetUpdaterTest {
+
+    @Test fun batteryEventsOnlyInvalidateVisibleWidgetChanges() {
+        val base = BatterySnapshot(
+            levelPercent = 30, levelKnown = true, tempC = 35f, tempKnown = true,
+            charging = false, brightness = 100, canWriteSettings = false,
+        )
+        val initial = WidgetBatteryState(base)
+        assertEquals(initial, WidgetBatteryState(base.copy(tempC = 35.1f, voltageMv = 3900, chargeCounterMicroAh = 10)))
+        assertNotEquals(initial, WidgetBatteryState(base.copy(levelPercent = 29)))
+        assertNotEquals(initial, WidgetBatteryState(base.copy(levelKnown = false)))
+        assertNotEquals(initial, WidgetBatteryState(base.copy(charging = true)))
+        assertNotEquals(initial, WidgetBatteryState(base.copy(tempC = BatteryJudge.HOT_TEMP_C)))
+    }
 
     private fun judge(
         level: Int,
