@@ -2,10 +2,7 @@ package com.taigashinohara.mochimori
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -418,31 +415,22 @@ class MainActivity : AppCompatActivity() {
      *  always passes. */
     private var lastExternalLaunchMs = -EXTERNAL_LAUNCH_GUARD_MS
     private var syncingNav = false
-    private var batteryReceiverRegistered = false
-    private val batteryReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val latest = BatterySnapshot.read(context, intent)
-            val previous = snap
-            if (!prefs.getBoolean("onboarding_done", false)) return
-            // Audit L-3: the snapshot's full equality includes the
-            // charge counter and the remaining charge time, which
-            // move constantly while charging — comparing on them
-            // rebuilt the whole home screen on nearly every
-            // broadcast. Only a change in the values the visible UI
-            // renders from (BatterySnapshot.hasSameDisplayStateAs)
-            // may trigger the rebuild; anything else just refreshes
-            // the stored snapshot for the next rebuild.
-            if (previous != null && latest.hasSameDisplayStateAs(previous)) {
-                snap = latest
-                return
-            }
-            if (previous == null || latest.levelKnown != previous.levelKnown ||
-                latest.levelPercent != previous.levelPercent || latest.charging != previous.charging ||
-                latest.isHot != previous.isHot
-            ) BatteryCheckReceiver.check(this@MainActivity, latest)
-            if (currentScreen == 0) showScreen(0)
-            else snap = latest
+    private val batteryListener = ::onBatterySnapshot
+
+    /** Returns true when the profile check already refreshed the widget. */
+    private fun onBatterySnapshot(latest: BatterySnapshot): Boolean {
+        if (!prefs.getBoolean("onboarding_done", false)) return false
+        val previous = snap
+        if (previous != null && latest.hasSameDisplayStateAs(previous)) {
+            // Preserve detail-only changes without rebuilding the home screen.
+            snap = latest
+            return false
         }
+        val check = previous == null || WidgetBatteryState(previous) != WidgetBatteryState(latest)
+        if (check) BatteryCheckReceiver.check(this, latest)
+        if (currentScreen == 0) showScreen(0)
+        else snap = latest
+        return check
     }
 
     // M3 text appearances (type scale comes from the theme, not per-screen sizes)
@@ -795,19 +783,12 @@ class MainActivity : AppCompatActivity() {
             // A restored result dialog is already on screen.
             if (openDialog != DIALOG_WRITE_RESULT) showWriteSettingsResult()
         }
-        ContextCompat.registerReceiver(
-            this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        batteryReceiverRegistered = true
+        (application as MochiApp).resumeBatteryUpdates(batteryListener)
     }
 
     override fun onPause() {
+        (application as MochiApp).pauseBatteryUpdates(batteryListener)
         if (awaitingWriteSettingsResult) sawPauseSinceWriteLaunch = true
-        if (batteryReceiverRegistered) {
-            unregisterReceiver(batteryReceiver)
-            batteryReceiverRegistered = false
-        }
         super.onPause()
     }
 

@@ -22,7 +22,7 @@ class MochiWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
-        for (id in appWidgetIds) WidgetUpdater.updateOne(context, mgr, id)
+        WidgetUpdater.update(context, mgr, appWidgetIds)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -32,6 +32,6 @@ class MochiWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         // A resize gets a fresh render at the same still-frame spec.
-        WidgetUpdater.updateOne(context, mgr, appWidgetId)
+        WidgetUpdater.update(context, mgr, intArrayOf(appWidgetId))
     }
 }
