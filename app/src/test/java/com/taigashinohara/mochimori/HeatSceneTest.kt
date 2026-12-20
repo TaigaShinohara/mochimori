@@ -211,11 +211,11 @@ class HeatSceneTest {
     @Test fun liquidColorHitsTheAnchors() {
         // v0.3.29 eased curve: the anchors sit at heat 0 (cool),
         // 0.75 (peach) and 1 (hot).
-        assertEquals(0xFF5EA9DD.toInt(), HeatScene.liquidColor(0f))
+        assertEquals(0xFF00BACC.toInt(), HeatScene.liquidColor(0f))
         assertEquals(0xFFF0A868.toInt(), HeatScene.liquidColor(0.75f))
         assertEquals(0xFFD42A1E.toInt(), HeatScene.liquidColor(1f))
         // Out-of-range heats clamp to the anchors.
-        assertEquals(0xFF5EA9DD.toInt(), HeatScene.liquidColor(-0.5f))
+        assertEquals(0xFF00BACC.toInt(), HeatScene.liquidColor(-0.5f))
         assertEquals(0xFFD42A1E.toInt(), HeatScene.liquidColor(1.5f))
     }
 
@@ -225,8 +225,8 @@ class HeatSceneTest {
         // the old linear mix already tinted the liquid peach and
         // it read grey. The eased curve holds the cool anchor for
         // the whole low-heat zone, up to heat 0.35.
-        assertEquals(0xFF5EA9DD.toInt(), HeatScene.liquidColor(0.17f))
-        assertEquals(0xFF5EA9DD.toInt(), HeatScene.liquidColor(0.35f))
+        assertEquals(0xFF00BACC.toInt(), HeatScene.liquidColor(0.17f))
+        assertEquals(0xFF00BACC.toInt(), HeatScene.liquidColor(0.35f))
     }
 
     @Test fun liquidColorMidpointsSitBetweenTheAnchors() {
@@ -236,7 +236,7 @@ class HeatSceneTest {
         // Heat 0.55 is the smoothstep midpoint of the cool →
         // peach zone (0.35…0.75): halfway between the anchors.
         val midCoolPeach = channels(HeatScene.liquidColor(0.55f))
-        val coolMidMean = intArrayOf((0x5E + 0xF0) / 2, (0xA9 + 0xA8) / 2, (0xDD + 0x68) / 2)
+        val coolMidMean = intArrayOf((0x00 + 0xF0) / 2, (0xBA + 0xA8) / 2, (0xCC + 0x68) / 2)
         // Heat 0.875 is the smoothstep midpoint of the peach →
         // hot zone (0.75…1): halfway between mid and hot.
         val midPeachHot = channels(HeatScene.liquidColor(0.875f))
@@ -287,7 +287,7 @@ class HeatSceneTest {
         )
         assertEquals(false, mild.fever)
         assertEquals(0.25f, mild.liquidHeat!!, 0.0001f)
-        assertEquals(0xFF5EA9DD.toInt(), HeatScene.liquidColor(mild.liquidHeat!!))
+        assertEquals(0xFF00BACC.toInt(), HeatScene.liquidColor(mild.liquidHeat!!))
 
         val empty = HeatScene.of(emptyList(), charging = false)
         assertNull(empty.liquidHeat)

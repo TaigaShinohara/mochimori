@@ -358,6 +358,7 @@ import kotlin.math.roundToLong
 class MainActivity : AppCompatActivity() {
 
     private lateinit var content: FrameLayout
+    private val workshop by lazy { Workshop(resources) }
     private lateinit var bottomNav: NavigationBarView
     private lateinit var toolbar: MaterialToolbar
     private val prefs by lazy { UserRules.read(this) }
@@ -562,22 +563,15 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // Flat surface ground (v0.3.21 M3 standardisation): the
-            // gradient-and-light foundation of the Simple Glass era
-            // (AppBackgroundDrawable, v0.3.8–v0.3.20) is retired —
-            // the standard Android ground is the surface role as a
-            // solid colour, and hierarchy comes from the container
-            // tones of the components on it.
-            setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
+            background = workshop.tabletop()
         }
         toolbar = MaterialToolbar(this).apply {
             title = "もち守り"
-            // No custom background (v0.3.21): the Top App Bar keeps
-            // its component default container colour.
+            setTitleTextAppearance(context, R.style.WorkshopTitle)
+            setTitleTextColor(colorOnSurface)
+            setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
+            elevation = dp(3).toFloat()
         }
-        // The toolbar's one action is the gear into 設定 (v0.4.8):
-        // it shows on home only — showScreen owns its visibility,
-        // along with the pushed screens' back arrow and titles.
         toolbar.inflateMenu(R.menu.toolbar)
         toolbar.setOnMenuItemClickListener { item ->
             if (item.itemId == R.id.action_settings) {
@@ -599,13 +593,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         bottomNav = com.google.android.material.bottomnavigation.BottomNavigationView(this).apply {
-            // No custom background or tints (v0.3.21): the Navigation
-            // Bar keeps its component defaults — container colour,
-            // active indicator and label colours all come from the
-            // theme's roles, as in a stock Android app. (The v0.3.9
-            // explicit tints existed to survive the translucent glass
-            // band and its background light; both are gone.)
             inflateMenu(R.menu.bottom_nav)
+            itemIconTintList = null
+            itemIconSize = dp(44)
+            itemTextColor = ColorStateList.valueOf(colorOnSurface)
+            background = workshop.shelf()
+            elevation = dp(8).toFloat()
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             setOnItemSelectedListener { item ->
                 if (syncingNav) return@setOnItemSelectedListener true
@@ -848,6 +841,8 @@ class MainActivity : AppCompatActivity() {
         } else null
         val previousScreen = lastShownScreen
         currentScreen = index
+        if (index == 0) toolbar.background = workshop.sky()
+        else toolbar.setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
         // Chrome per screen kind (v0.4.8): the two TAB screens
         // (0 home / 2 tips) keep the Navigation Bar and the plain
         // app title; the two PUSHED screens (1 設定 / 3 ステータス)
@@ -1010,6 +1005,11 @@ class MainActivity : AppCompatActivity() {
     private fun primaryButton(text: String, action: () -> Unit): MaterialButton {
         val b = MaterialButton(this).apply {
             this.text = text
+            backgroundTintList = null
+            setBackgroundResource(R.drawable.teal_button)
+            setTextColor(android.graphics.Color.WHITE)
+            minimumWidth = dp(228)
+            minimumHeight = dp(54)
             isAllCaps = false
             setPadding(dp(24), dp(10), dp(24), dp(10)) // spacing scale + M3 default (was off-scale 28dp)
             setOnClickListener { action() }
@@ -1090,8 +1090,8 @@ class MainActivity : AppCompatActivity() {
         )
         strokeColor = themeColor(com.google.android.material.R.attr.colorOutlineVariant)
         strokeWidth = dp(1)
-        radius = dp(12).toFloat() // ShapeAppearance Medium token (M3 card standard)
-        cardElevation = 0f
+        radius = dp(20).toFloat()
+        cardElevation = dp(3).toFloat()
         useCompatPadding = false
     }
 
@@ -1100,8 +1100,16 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
         }
+        inner.setBackgroundResource(R.drawable.widget_background)
         card.addView(inner, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return inner
+    }
+
+    private fun panel(parent: LinearLayout): LinearLayout {
+        val plate = card()
+        withTopMargin(plate, CARD_GAP)
+        parent.addView(plate)
+        return cardColumn(plate)
     }
 
     private fun withTopMargin(view: View, marginDp: Int, matchWidth: Boolean = true) {
@@ -1122,6 +1130,7 @@ class MainActivity : AppCompatActivity() {
         toolbar.menu.findItem(R.id.action_settings)?.isVisible = false
         toolbar.navigationIcon = null
         toolbar.title = "もち守り"
+        toolbar.background = workshop.sky()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1133,6 +1142,16 @@ class MainActivity : AppCompatActivity() {
         // When the content outgrows the viewport the spacers collapse and
         // it scrolls — the same behaviour as the home column.
         col.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val battery = BatterySnapshot.read(this)
+        val model = BatteryFaceView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            levelPercent = battery.levelPercent
+            unknownState = !battery.levelKnown
+            charging = battery.charging
+            entranceAlreadyPlayed = true
+        }
+        col.addView(model, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
+        col.background = workshop.tabletop(model)
         when (page) {
             0 -> {
                 // v0.3.24 (noise audit): no app-name headline here —
@@ -1334,6 +1353,7 @@ class MainActivity : AppCompatActivity() {
         // weight-driven in the default state, so the no-scroll fit
         // holds by the same construction as before. The numbers
         // fold no longer carries any of this (see buildStatus).
+        if (!urgent) col.background = workshop.tabletop(face)
         col.addView(levelStrip())
         val faceParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(FACE_H_MIN), if (expanded || urgent) 0f else 1f,
@@ -1344,6 +1364,9 @@ class MainActivity : AppCompatActivity() {
             if (s.levelKnown) "残量 ${s.levelPercent}%" else "残量 —",
             taHeadlineLarge, literalColor = colorOnSurfaceVariant,
         )
+        percentLabel.setTypeface(percentLabel.typeface, Typeface.BOLD)
+        percentLabel.setTextColor(colorOnSurface)
+        percentLabel.textSize = 38f
         percentLabel.tag = "home:percent"
         col.addView(percentLabel)
         // v0.4.9 (noise audit round 2, docs/NOISE_REVIEW_v0.4.8.md
@@ -1483,7 +1506,7 @@ class MainActivity : AppCompatActivity() {
         // guess. Charging uses the platform's own
         // computeChargeTimeRemaining() when it returns a value, and
         // shows nothing when it does not.
-        lowerCol.addView(textButton(if (detailsOpen) "数値を閉じる" else "数値を見る") {
+        lowerCol.addView(primaryButton(if (detailsOpen) "数値を閉じる" else "数値を見る") {
             detailsOpen = !detailsOpen
             showScreen(0)
             if (detailsOpen) (content.getChildAt(0) as? ScrollView)?.let { scroll ->
@@ -1599,11 +1622,13 @@ class MainActivity : AppCompatActivity() {
         val remaining = SavingsMath.remainingToNextWh(savings.totalWh)
         val band = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(8))
-            minimumHeight = dp(48) // M3 minimum touch target
+            setBackgroundResource(R.drawable.widget_background)
+            setPadding(dp(16), dp(6), dp(16), dp(10))
+            elevation = dp(3).toFloat()
+            minimumHeight = dp(48)
             val tv = TypedValue()
             if (theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                setBackgroundResource(tv.resourceId)
+                foreground = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, tv.resourceId)
             }
             isClickable = true
             isFocusable = true
@@ -1672,7 +1697,8 @@ class MainActivity : AppCompatActivity() {
         // v0.4.9 (noise audit round 2, W11): the heading no longer
         // repeats （推定） — the estimate label's one home is the
         // total line directly below, next to the number itself.
-        col.addView(label("節電の貯金", taTitleLarge, literalColor = colorOnSurface, center = false))
+        val summary = panel(col)
+        summary.addView(label("節電の貯金", taTitleLarge, literalColor = colorOnSurface, center = false))
         val total = label(
             "これまで 約${SavingsMath.formatWh(savings.totalWh)} 節電（推定）",
             taBodyLarge, literalColor = colorOnSurface, center = false,
@@ -1682,8 +1708,8 @@ class MainActivity : AppCompatActivity() {
         )
         totalLp.topMargin = dp(12)
         total.layoutParams = totalLp
-        col.addView(total)
-        col.addView(label(
+        summary.addView(total)
+        summary.addView(label(
             "お金にすると ${SavingsMath.formatYen(savings.totalWh)}" +
                 "（${SavingsMath.YEN_PER_KWH}円/kWhで計算）",
             taBodyMedium, literalColor = colorOnSurfaceVariant, center = false,
@@ -1697,7 +1723,7 @@ class MainActivity : AppCompatActivity() {
         )
         levelLp.topMargin = dp(ACTION_GAP)
         levelLabel.layoutParams = levelLp
-        col.addView(levelLabel)
+        summary.addView(levelLabel)
         val bar = com.google.android.material.progressindicator
             .LinearProgressIndicator(this).apply {
                 progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
@@ -1707,9 +1733,9 @@ class MainActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         )
         barLp.topMargin = dp(8)
-        col.addView(bar, barLp)
+        summary.addView(bar, barLp)
         val remaining = SavingsMath.remainingToNextWh(savings.totalWh)
-        col.addView(label(
+        summary.addView(label(
             if (remaining != null) {
                 "次のレベルまで あと約${SavingsMath.formatWh(remaining)}"
             } else {
@@ -1718,15 +1744,16 @@ class MainActivity : AppCompatActivity() {
             taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
         ))
         if (savings.trackingSinceMs > 0L) {
-            col.addView(label(
+            summary.addView(label(
                 "${monthDayText(savings.trackingSinceMs)}から計測",
                 taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
             ))
         }
         col.addView(groupHeading("バッジ"))
+        val badges = panel(col)
         val dates = SavingsTracker.badgeDates(this)
         SavingsMath.LEVELS.forEach { def ->
-            col.addView(
+            badges.addView(
                 badgeRow(
                     def,
                     earned = SavingsMath.isEarned(def, savings.totalWh),
@@ -2460,7 +2487,7 @@ class MainActivity : AppCompatActivity() {
         // The auto-saving switch sits with its stage cards (v0.3.18,
         // audit F-5): it is the stages' master switch, not a peer of
         // the notification switches further down.
-        col.addView(switchRow("自動節電", "auto_saving", true))
+        stagesBox.addView(switchRow("自動節電", "auto_saving", true))
         // The fixed "30%（固定）" row was removed (audit R-2): the stage card
         // "節電 30%以下" already says it. The trailing "設定はこの4つだけ"
         // note was removed with it (audit R-3).
@@ -2468,24 +2495,26 @@ class MainActivity : AppCompatActivity() {
         // audit F-5 — until now the five switches stood in one
         // undifferentiated column).
         col.addView(groupHeading("通知"))
+        val notifications = panel(col)
         val notificationsEnabled = Notifier.canPost(this)
         if (!notificationsEnabled) {
-            col.addView(label("端末の通知がオフです", taBodyMedium, literalColor = colorOnSurface, center = false))
-            col.addView(textButton("端末の通知設定を開く") { openNotificationSettings() })
+            notifications.addView(label("端末の通知がオフです", taBodyMedium, literalColor = colorOnSurface, center = false))
+            notifications.addView(textButton("端末の通知設定を開く") { openNotificationSettings() })
         }
-        col.addView(switchRow("80%充電の通知", "notify_80", true, notificationsEnabled))
-        col.addView(switchRow("発熱の通知", "notify_heat", true, notificationsEnabled))
+        notifications.addView(switchRow("80%充電の通知", "notify_80", true, notificationsEnabled))
+        notifications.addView(switchRow("発熱の通知", "notify_heat", true, notificationsEnabled))
         // Level alerts (v0.3.22, user request: notify at a remaining
         // level of the user's choosing). The selection itself is the
         // setting — no master switch; nothing selected, no alerts.
         // Firing and re-arming are LevelAlerts' job, driven by the
         // periodic checker (BatteryCheckReceiver).
-        col.addView(levelAlertSection(notificationsEnabled))
+        notifications.addView(levelAlertSection(notificationsEnabled))
         // Group: haptics. Haptic feedback for the home face's motion
         // (v0.3.5, user request; default ON). Same switch part and
         // persistence as the others.
         col.addView(groupHeading("触覚"))
-        col.addView(switchRow("触覚フィードバック", "haptics", true))
+        val touch = panel(col)
+        touch.addView(switchRow("触覚フィードバック", "haptics", true))
         // Group: checklist. Limit mode (v0.3.17, default OFF): while
         // ON, home gains the second checklist card 「限界まで節電」.
         // Since v0.3.18 this switch lives ONLY here (audit F-3):
@@ -2496,8 +2525,9 @@ class MainActivity : AppCompatActivity() {
         // mode does where it happens (home) — without it, the
         // switch's effect is invisible from this screen.
         col.addView(groupHeading("チェックリスト"))
-        col.addView(switchRow("限界まで節電", "limit_mode", false))
-        col.addView(
+        val limits = panel(col)
+        limits.addView(switchRow("限界まで節電", "limit_mode", false))
+        limits.addView(
             label(
                 "ONにすると、ホームに「限界まで節電」チェックリストが出ます",
                 taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
@@ -2508,10 +2538,11 @@ class MainActivity : AppCompatActivity() {
         // belong on this "decide" screen too — until now they lived
         // only in onboarding and on home's NEED_PERMISSION button.
         col.addView(groupHeading("許可"))
-        col.addView(permissionRow())
+        val permissions = panel(col)
+        permissions.addView(permissionRow())
         if (ProfileManager.status(this) == ProfileManager.Status.RESTORE_PENDING) {
-            col.addView(label("元の画面設定への復元が必要です", taBodyMedium, center = false))
-            col.addView(restoreAction())
+            permissions.addView(label("元の画面設定への復元が必要です", taBodyMedium, center = false))
+            permissions.addView(restoreAction())
         }
         return ScrollView(this).apply { addView(col) }
     }

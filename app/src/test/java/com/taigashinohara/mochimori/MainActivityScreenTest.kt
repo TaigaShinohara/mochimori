@@ -258,6 +258,38 @@ class MainActivityScreenTest {
         capture(activity.window.decorView, "homeScreen_rendersNonBlank")
     }
 
+    @Suppress("DEPRECATION")
+    private fun launchWithBattery(): MainActivity {
+        RuntimeEnvironment.getApplication().sendStickyBroadcast(
+            Intent(Intent.ACTION_BATTERY_CHANGED)
+                .putExtra(android.os.BatteryManager.EXTRA_LEVEL, 68)
+                .putExtra(android.os.BatteryManager.EXTRA_SCALE, 100),
+        )
+        return launch(onboardingDone = true).also { assertNonBlank(it, "残量 68%") }
+    }
+
+    @Test
+    fun daylightBattery() {
+        capture(launchWithBattery().window.decorView, "daylightBattery")
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h915dp-night")
+    fun nightWorkshop() {
+        val activity = launchWithBattery()
+        assertEquals(Configuration.UI_MODE_NIGHT_YES,
+            activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+        capture(activity.window.decorView, "nightHome")
+        openSettings(activity)
+        capture(activity.window.decorView, "nightSettings")
+        pressBack(activity)
+        openStatus(activity)
+        capture(activity.window.decorView, "nightStatus")
+        pressBack(activity)
+        selectTab(activity, R.id.nav_tips)
+        capture(activity.window.decorView, "nightTips")
+    }
+
     @Test
     fun settingsScreen_rendersNonBlank() {
         val activity = launch(onboardingDone = true)

@@ -94,7 +94,7 @@ object HeatScene {
     // Liquid colour anchors (character-expression colours, the
     // values recorded in docs/ART_DIRECTION.md): pale blue when
     // fully cool, pale peach halfway, deep red when fully hot.
-    private const val COOL_RGB = 0x5EA9DD
+    private const val COOL_RGB = 0x00BACC
     private const val MID_RGB = 0xF0A868
     private const val HOT_RGB = 0xD42A1E
 

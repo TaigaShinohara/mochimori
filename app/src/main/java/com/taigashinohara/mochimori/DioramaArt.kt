@@ -58,6 +58,8 @@ object DioramaArt {
 
     enum class Part(val res: Int) {
         BODY(R.drawable.dio_body),
+        MILL(R.drawable.dio_mill),
+        STARS(R.drawable.dio_stars),
         BODY_GRASS(R.drawable.dio_body_grass),
         BODY_DESERT(R.drawable.dio_body_desert),
         EYES_OPEN(R.drawable.dio_eyes_open),
@@ -192,6 +194,23 @@ object DioramaArt {
         val pedestalShadowWidthFrac: Float = 0.88f,
         val pedestalShadowHeightFrac: Float = 0.13f,
     )
+
+    // Both 887px plates include their scenery. Only the live window and face
+    // are composited. Separate cache keys prevent stale art on theme changes.
+    private val mill = StageSpec(
+        bodyPart = Part.MILL, aspectRatio = 1f,
+        winL = 370f / 887, winT = 239f / 887, winR = 532f / 887, winB = 560f / 887,
+        winPadOfBodyW = 0.018f, winRadiusRatio = 0.30f,
+        bodyCenterX = 452f / 887, bodyWidthFrac = 314f / 887,
+        eyesCenterY = 165f / 887, mouthOffsetYOfBodyW = 0.065f,
+        headroomTopFrac = 0.025f, headroomBottomFrac = 0.03f, padSideFrac = 0.01f,
+    )
+    private val stars = mill.copy(
+        bodyPart = Part.STARS, winL = 350f / 887, winR = 512f / 887,
+        bodyCenterX = 433f / 887,
+    )
+
+    fun miniature(dark: Boolean): StageSpec = if (dark) stars else mill
 
     // Integrated battery + grass pedestal (780x737, Nano Banana 3 native RGBA layers).
     val STAGE_GRASS = StageSpec(
