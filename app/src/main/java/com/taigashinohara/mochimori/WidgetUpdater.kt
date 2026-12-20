@@ -48,14 +48,13 @@ object WidgetUpdater {
     fun updateAll(context: Context, snapshot: BatterySnapshot? = null) {
         val mgr = AppWidgetManager.getInstance(context) ?: return
         val ids = mgr.getAppWidgetIds(ComponentName(context, MochiWidgetProvider::class.java))
+        update(context, mgr, ids, snapshot)
+    }
+
+    fun update(context: Context, mgr: AppWidgetManager, ids: IntArray, snapshot: BatterySnapshot? = null) {
         if (ids.isEmpty()) return
         val prepared = prepare(context, snapshot ?: BatterySnapshot.read(context))
         for (id in ids) applyPrepared(context, mgr, id, prepared)
-    }
-
-    fun updateOne(context: Context, mgr: AppWidgetManager, appWidgetId: Int) {
-        val prepared = prepare(context, BatterySnapshot.read(context))
-        applyPrepared(context, mgr, appWidgetId, prepared)
     }
 
     private fun prepare(context: Context, snap: BatterySnapshot): PreparedUpdate {

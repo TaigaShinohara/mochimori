@@ -25,7 +25,9 @@ import android.content.res.Configuration
  * docs/GLASS_REVIEW_v0.3.8.md.
  */
 class MochiApp : Application() {
+    private var hasWidgets = false
     private var observing = false
+    private var foreground: ((BatterySnapshot) -> Boolean)? = null
     private var lastBattery: WidgetBatteryState? = null
     private var nightMode = 0
 
@@ -33,9 +35,13 @@ class MochiApp : Application() {
         override fun onReceive(context: Context, intent: Intent) {
             val snapshot = BatterySnapshot.read(context, intent)
             val state = WidgetBatteryState(snapshot)
-            if (state == lastBattery) return
+            // A foreground check already publishes the reconciled widget. Never
+            // send an earlier, pre-reconciliation render for the same broadcast.
+            val published = foreground?.invoke(snapshot) == true
+            if (hasWidgets && !published && state != lastBattery) {
+                WidgetUpdater.updateAll(context, snapshot)
+            }
             lastBattery = state
-            WidgetUpdater.updateAll(context, snapshot)
         }
     }
 
@@ -46,8 +52,24 @@ class MochiApp : Application() {
         observeWidgets(AppWidgetManager.getInstance(this)?.getAppWidgetIds(provider)?.isNotEmpty() == true)
     }
 
-    // A system-only sticky broadcast. No polling, foreground service or extra alarm.
     fun observeWidgets(enabled: Boolean) {
+        hasWidgets = enabled
+        syncReceiver()
+    }
+
+    fun resumeBatteryUpdates(listener: (BatterySnapshot) -> Boolean) {
+        foreground = listener
+        syncReceiver()
+    }
+
+    fun pauseBatteryUpdates(listener: (BatterySnapshot) -> Boolean) {
+        if (foreground === listener) foreground = null
+        syncReceiver()
+    }
+
+    // A single system-only sticky broadcast, shared by the activity and widgets.
+    private fun syncReceiver() {
+        val enabled = hasWidgets || foreground != null
         if (enabled == observing) return
         observing = enabled
         if (enabled) {
@@ -61,7 +83,7 @@ class MochiApp : Application() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val next = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        if (observing && next != nightMode) WidgetUpdater.updateAll(this)
+        if (hasWidgets && next != nightMode && android.os.Build.VERSION.SDK_INT < 31) WidgetUpdater.updateAll(this)
         nightMode = next
     }
 
