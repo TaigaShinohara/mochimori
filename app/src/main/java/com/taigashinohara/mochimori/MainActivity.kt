@@ -827,6 +827,20 @@ class MainActivity : AppCompatActivity() {
             ),
         )
 
+    // Keep the scenery edge to edge, but bound the line length on wide displays.
+    private val pageInset: Int get() {
+        val width = resources.configuration.screenWidthDp
+        return dp(if (width < 360) 12 else maxOf(PAGE_PAD_H, (width - 560) / 2))
+    }
+
+    private val stackLabels: Boolean get() = resources.configuration.run {
+        fontScale >= 1.4f || screenWidthDp < 360
+    }
+
+    private fun leadingLabelParams() = if (stackLabels) {
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    } else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+
     private fun setContent(view: View) {
         content.removeAllViews()
         content.addView(view)
@@ -1161,7 +1175,7 @@ class MainActivity : AppCompatActivity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(PAGE_PAD_H), dp(24), dp(PAGE_PAD_H), dp(24))
+            setPadding(pageInset, dp(24), pageInset, dp(24))
         }
         // Same full-height distribution as home (v0.3.7 design pass): a
         // single short cluster should spread over the viewport between
@@ -1440,7 +1454,7 @@ class MainActivity : AppCompatActivity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(PAGE_PAD_H), dp(10), dp(PAGE_PAD_H), dp(10))
+            setPadding(pageInset, dp(10), pageInset, dp(10))
         }
         val limitMode = prefs.getBoolean("limit_mode", false)
         val expanded = detailsOpen || normalChecklistOpen || (limitMode && limitChecklistOpen)
@@ -1482,7 +1496,12 @@ class MainActivity : AppCompatActivity() {
         if (!urgent) col.background = workshop.tabletop(face)
         col.addView(levelStrip())
         val faceParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(FACE_H_MIN), if (expanded || urgent) 0f else 1f,
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(when {
+                expanded -> FACE_H_MIN
+                urgent || s.isHot -> 88
+                stackLabels -> 104
+                else -> FACE_H_MIN
+            }), if (expanded || urgent) 0f else 1f,
         )
         if (!urgent) col.addView(face, faceParams)
 
@@ -1492,7 +1511,10 @@ class MainActivity : AppCompatActivity() {
         )
         percentLabel.setTypeface(percentLabel.typeface, Typeface.BOLD)
         percentLabel.setTextColor(colorOnSurface)
-        percentLabel.textSize = 38f
+        percentLabel.textSize = if (stackLabels) 30f else 38f
+        percentLabel.contentDescription = if (s.levelKnown) {
+            "残量 ${s.levelPercent}パーセント、${result.title}"
+        } else "残量を確認中"
         percentLabel.tag = "home:percent"
         col.addView(percentLabel)
         // v0.4.9 (noise audit round 2, docs/NOISE_REVIEW_v0.4.8.md
@@ -1771,12 +1793,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showScreen(3) }
         }
         val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (stackLabels) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         head.addView(
             label("Lv${level.level} ${level.name}", taTitleMedium, literalColor = colorOnSurface, center = false),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            leadingLabelParams(),
         )
         head.addView(
             label(
@@ -1787,6 +1810,7 @@ class MainActivity : AppCompatActivity() {
         band.addView(head)
         val bar = com.google.android.material.progressindicator
             .LinearProgressIndicator(this).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
                 trackCornerRadius = dp(4)
             }
@@ -1819,7 +1843,7 @@ class MainActivity : AppCompatActivity() {
         val level = SavingsMath.levelFor(savings.totalWh)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
+            setPadding(pageInset, dp(16), pageInset, dp(16))
         }
         // Lead with yen (and a month, once counting has run long
         // enough to say one honestly). Watt-hours and the yen-per-kWh
@@ -1859,6 +1883,7 @@ class MainActivity : AppCompatActivity() {
         summary.addView(levelLabel)
         val bar = com.google.android.material.progressindicator
             .LinearProgressIndicator(this).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 progress = (SavingsMath.progressInLevel(savings.totalWh) * 100).toInt()
                 trackCornerRadius = dp(4)
             }
@@ -1946,7 +1971,8 @@ class MainActivity : AppCompatActivity() {
                 if (earned) themeColor(ink) else colorOnSurfaceVariant,
             )
         }
-        row.addView(medal, LinearLayout.LayoutParams(dp(44), dp(44)))
+        val medalSize = dp(if (resources.configuration.fontScale >= 1.4f) 60 else 44)
+        row.addView(medal, LinearLayout.LayoutParams(medalSize, medalSize))
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), 0, 0, 0)
@@ -2117,11 +2143,11 @@ class MainActivity : AppCompatActivity() {
         val percent = SavingChecklist.percent(entries)
         val summary = SavingChecklist.summary(entries)
 
-        val head = LinearLayout(this).apply {
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val donutSize = dp(CHECK_DONUT)
+        val donutSize = dp(if (resources.configuration.fontScale >= 1.4f) 88 else CHECK_DONUT)
         // No description of its own since v0.3.20: the head is the
         // card's toggle and carries the full spoken text (verdict,
         // state, action), so the donut does not repeat it.
@@ -2151,7 +2177,8 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
-        head.addView(donutWrap)
+        donutWrap.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        top.addView(donutWrap)
         val headTexts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), 0, 0, 0)
@@ -2173,8 +2200,9 @@ class MainActivity : AppCompatActivity() {
         )
         summaryLabel.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
         summaryLabel.setPadding(0, dp(2), 0, 0)
-        headTexts.addView(summaryLabel)
-        head.addView(
+        headTexts.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (!stackLabels) headTexts.addView(summaryLabel)
+        top.addView(
             headTexts,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -2192,10 +2220,18 @@ class MainActivity : AppCompatActivity() {
             imageTintList = ColorStateList.valueOf(colorOnSurfaceVariant)
             rotation = if (expanded) 180f else 0f
         }
-        head.addView(
+        top.addView(
             chevron,
             LinearLayout.LayoutParams(dp(24), dp(24)),
         )
+        // The summary stays inside the same accessible toggle, with the full
+        // card width available when the title and chart need a row of their own.
+        val head = if (stackLabels) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            summaryLabel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(summaryLabel)
+        } else top
         val tv = TypedValue()
         if (theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
             head.setBackgroundResource(tv.resourceId)
@@ -2282,13 +2318,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), dp(2), dp(4), dp(2))
         }
         row.addView(checkMark(entry.status))
-        val name = label(entry.name, taBodyLarge, literalColor = colorOnSurface, center = false).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(12), 0, dp(8), 0)
+        val name = label(entry.name, taBodyLarge, literalColor = colorOnSurface, center = false)
+        val value = label(entry.valueText, taBodyMedium, literalColor = colorOnSurfaceVariant, center = false)
+        name.setPadding(dp(12), 0, dp(8), 0)
+        val remaining = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        if (stackLabels) {
+            row.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(name)
+                value.setPadding(dp(12), 0, 0, dp(4))
+                addView(value)
+            }, remaining)
+        } else {
+            row.addView(name, remaining)
+            row.addView(value)
         }
-        row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(label(entry.valueText, taBodyMedium, literalColor = colorOnSurfaceVariant, center = false))
         val note = entry.note
         val root: View = if (note == null) {
             row
@@ -2570,7 +2614,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildSettings(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
+            setPadding(pageInset, dp(16), pageInset, dp(16))
         }
         col.addView(label("残量で自動で変わる", taTitleLarge, literalColor = colorOnSurface, center = false))
         // The "~15 min" note is no longer a permanent line here (audit R-8):
@@ -2724,12 +2768,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun permissionRow(): View {
         val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (stackLabels) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(12), 0, dp(12)) // same rhythm as switchRow
         }
         val tv = label("設定の変更", taBodyLarge, literalColor = colorOnSurface, center = false)
-        row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(tv, leadingLabelParams())
         if (Settings.System.canWrite(this)) {
             row.addView(
                 label("許可済み", taBodyMedium, literalColor = colorOnSurfaceVariant, center = false),
@@ -2758,6 +2802,7 @@ class MainActivity : AppCompatActivity() {
         }
         val tv = label(text, taBodyLarge, literalColor = colorOnSurface, center = false)
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         val sw = MaterialSwitch(this).apply {
             contentDescription = text // label for screen readers (R9)
             tag = key
@@ -2773,6 +2818,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         row.addView(sw)
+        if (enabled) {
+            tv.setOnClickListener { sw.performClick() }
+            tv.isFocusable = false
+        }
         return row
     }
 
@@ -2943,7 +2992,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildTips(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(PAGE_PAD_H), dp(16), dp(PAGE_PAD_H), dp(16))
+            setPadding(pageInset, dp(16), pageInset, dp(16))
         }
         col.addView(label("充電のコツ", taTitleLarge, literalColor = colorOnSurface, center = false))
         // v0.3.24 (noise audit): no intro line — it only restated
