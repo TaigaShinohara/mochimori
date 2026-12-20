@@ -359,6 +359,7 @@ class MainActivity : AppCompatActivity() {
     private val workshop by lazy { Workshop(resources) }
     private lateinit var bottomNav: NavigationBarView
     private lateinit var toolbar: MaterialToolbar
+    private lateinit var keepsake: android.widget.ImageView
     private val prefs by lazy { UserRules.read(this) }
     private val alertState by lazy { getSharedPreferences("rules", MODE_PRIVATE) }
 
@@ -521,13 +522,13 @@ class MainActivity : AppCompatActivity() {
         // stored selection does not distinguish the two.
         val LEVEL_ALERT_PRESETS = listOf(50, 40, 30, 20, 10)
 
-        private val BADGE_COLOR_ATTRS = intArrayOf(
-            com.google.android.material.R.attr.colorPrimary,
-            R.attr.colorMochiStateCool,
-            com.google.android.material.R.attr.colorSecondary,
-            com.google.android.material.R.attr.colorTertiary,
-            R.attr.colorMochiWarning,
-            com.google.android.material.R.attr.colorError,
+        private val BADGE_COLOR_ATTRS = listOf(
+            com.google.android.material.R.attr.colorPrimary to com.google.android.material.R.attr.colorOnPrimary,
+            R.attr.colorMochiStateCool to R.attr.colorOnMochiStateCool,
+            com.google.android.material.R.attr.colorSecondary to com.google.android.material.R.attr.colorOnSecondary,
+            com.google.android.material.R.attr.colorTertiary to com.google.android.material.R.attr.colorOnTertiary,
+            R.attr.colorMochiWarning to R.attr.colorOnMochiWarning,
+            com.google.android.material.R.attr.colorError to com.google.android.material.R.attr.colorOnError,
         )
     }
 
@@ -571,6 +572,14 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
             elevation = dp(3).toFloat()
         }
+        keepsake = android.widget.ImageView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            visibility = View.GONE
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        toolbar.addView(keepsake, androidx.appcompat.widget.Toolbar.LayoutParams(
+            dp(56), dp(54), Gravity.END or Gravity.CENTER_VERTICAL,
+        ).apply { marginEnd = dp(12) })
         toolbar.inflateMenu(R.menu.toolbar)
         toolbar.setOnMenuItemClickListener { item ->
             if (item.itemId == R.id.action_settings) {
@@ -847,8 +856,15 @@ class MainActivity : AppCompatActivity() {
         } else null
         val previousScreen = lastShownScreen
         currentScreen = index
-        if (index == 0) toolbar.background = workshop.sky()
-        else toolbar.setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
+        toolbar.background = if (index == 0) workshop.sky() else workshop.horizon()
+        val decorate = index != 0 && resources.configuration.fontScale <= 1.4f &&
+            resources.configuration.screenWidthDp >= 320
+        keepsake.visibility = if (decorate) View.VISIBLE else View.GONE
+        if (decorate) keepsake.setImageResource(when (index) {
+            1 -> R.drawable.cottage
+            3 -> R.drawable.dio_penguin
+            else -> R.drawable.bulb
+        })
         // Chrome per screen kind (v0.4.8): the two TAB screens
         // (0 home / 2 tips) keep the Navigation Bar and the plain
         // app title; the two PUSHED screens (1 設定 / 3 ステータス)
@@ -972,6 +988,10 @@ class MainActivity : AppCompatActivity() {
         tag?.let { if (createAccessibilityNodeInfo().isAccessibilityFocused) return it }
         return (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.accessibilityFocusTag() }
     }
+
+    private fun workshopDialog() = MaterialAlertDialogBuilder(this)
+        .setBackground(ContextCompat.getDrawable(this, R.drawable.widget_background))
+        .setIcon(R.drawable.bulb)
 
     // ---------- Shared M3 components ----------
     private fun label(
@@ -1136,6 +1156,7 @@ class MainActivity : AppCompatActivity() {
         toolbar.menu.findItem(R.id.action_settings)?.isVisible = false
         toolbar.navigationIcon = null
         toolbar.title = "もち守り"
+        keepsake.visibility = View.GONE
         toolbar.background = workshop.sky()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1158,6 +1179,15 @@ class MainActivity : AppCompatActivity() {
         }
         col.addView(model, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
         col.background = workshop.tabletop(model)
+        val note = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = ContextCompat.getDrawable(context, R.drawable.widget_background)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        col.addView(note, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(10) })
         when (page) {
             0 -> {
                 // v0.3.24 (noise audit): no app-name headline here —
@@ -1168,33 +1198,33 @@ class MainActivity : AppCompatActivity() {
                 // and the sentences under them stay Body — and they
                 // wrap on their own (no hard line breaks, which
                 // orphaned a single character at large font scale).
-                col.addView(onboardingText("何もしなくても、電池が持つ。", taHeadline))
-                col.addView(onboardingText("自動でできること", taTitleMedium))
-                col.addView(onboardingText("残量が減ったら、明るさと消灯時間を自動で下げます", taBodyLarge))
-                col.addView(onboardingText("充電80%と発熱は、通知で知らせます", taBodyLarge))
+                note.addView(onboardingText("何もしなくても、電池が持つ。", taHeadline))
+                note.addView(onboardingText("自動でできること", taTitleMedium))
+                note.addView(onboardingText("残量が減ったら、明るさと消灯時間を自動で下げます", taBodyLarge))
+                note.addView(onboardingText("充電80%と発熱は、通知で知らせます", taBodyLarge))
                 col.addView(progressDots(0))
                 col.addView(primaryButton("次へ") { showOnboarding(1) })
             }
             1 -> {
-                col.addView(onboardingText("できることと、できないこと", taTitleLarge))
-                col.addView(onboardingText("1タップでできること", taTitleMedium))
-                col.addView(onboardingText(
+                note.addView(onboardingText("できることと、できないこと", taTitleLarge))
+                note.addView(onboardingText("1タップでできること", taTitleMedium))
+                note.addView(onboardingText(
                     "省電力モードは、ボタンを押すとスマホの設定画面が開きます",
                     taBodyLarge,
                 ))
-                col.addView(onboardingText("できないこと", taTitleMedium))
-                col.addView(onboardingText("他のアプリを止めることはできません", taBodyLarge))
-                col.addView(onboardingText("Wi-Fiを勝手に切ることもできません", taBodyLarge))
+                note.addView(onboardingText("できないこと", taTitleMedium))
+                note.addView(onboardingText("他のアプリを止めることはできません", taBodyLarge))
+                note.addView(onboardingText("Wi-Fiを勝手に切ることもできません", taBodyLarge))
                 col.addView(progressDots(1))
                 col.addView(primaryButton("次へ") { showOnboarding(2) })
             }
             else -> {
-                col.addView(onboardingText("許可のお願い", taTitleLarge))
-                col.addView(onboardingText(
+                note.addView(onboardingText("許可のお願い", taTitleLarge))
+                note.addView(onboardingText(
                     "明るさと消灯時間を自動で下げるには、設定の許可が要ります。",
                     taBodyLarge,
                 ))
-                col.addView(onboardingText(
+                note.addView(onboardingText(
                     "許可しなくても、見るだけなら使えます。",
                     taBodySmall,
                     colorOnSurfaceVariant,
@@ -1267,6 +1297,10 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onboardingText(text: String, appearance: Int, color: Int = colorOnSurface): TextView {
         val tv = label(text, appearance, literalColor = color)
+        if (appearance == taTitleMedium) {
+            tv.setTextColor(colorPrimary)
+            tv.setTypeface(tv.typeface, Typeface.BOLD)
+        }
         // Balance the lines so a large headline does not leave
         // one or two characters alone on the last line.
         tv.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
@@ -1285,7 +1319,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showWriteSettingsPreview() {
         openDialog = DIALOG_WRITE_PREVIEW
-        MaterialAlertDialogBuilder(this)
+        workshopDialog()
             .setTitle("設定画面が開きます")
             .setMessage(
                 "「システム設定の変更」が開きます。\n" +
@@ -1322,7 +1356,7 @@ class MainActivity : AppCompatActivity() {
             title = "まだオンになっていません"
             message = "見るだけなら、このままで使えます。\n設定から、もう一度たのめます。"
         }
-        MaterialAlertDialogBuilder(this)
+        workshopDialog()
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("わかった", null)
@@ -1873,11 +1907,6 @@ class MainActivity : AppCompatActivity() {
     /** 「M月d日」 for the ledger's dates (counting start, badge days). */
     private fun monthDayText(ms: Long): String = monthDayFormat.format(java.util.Date(ms))
 
-    /** Medal colour per level: the theme's role colours in turn,
-     *  so the ladder reads colourful without leaving the palette. */
-    private fun badgeColor(level: Int): Int =
-        themeColor(BADGE_COLOR_ATTRS[(level - 1) % BADGE_COLOR_ATTRS.size])
-
     /**
      * One row of the status screen's badge shelf (v0.4.7 as a
      * dialog, inline on the status screen since v0.4.8): earned
@@ -1896,6 +1925,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(8))
         }
+        val (fill, ink) = BADGE_COLOR_ATTRS[(def.level - 1) % BADGE_COLOR_ATTRS.size]
         val medal = TextView(this).apply {
             text = "${def.level}"
             gravity = Gravity.CENTER
@@ -1903,16 +1933,17 @@ class MainActivity : AppCompatActivity() {
             setTypeface(typeface, Typeface.BOLD)
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
+                if (earned) setStroke(dp(2), themeColor(com.google.android.material.R.attr.colorOutlineVariant))
                 setColor(
                     if (earned) {
-                        badgeColor(def.level)
+                        themeColor(fill)
                     } else {
                         themeColor(com.google.android.material.R.attr.colorSurfaceVariant)
                     },
                 )
             }
             setTextColor(
-                if (earned) Color.WHITE else colorOnSurfaceVariant,
+                if (earned) themeColor(ink) else colorOnSurfaceVariant,
             )
         }
         row.addView(medal, LinearLayout.LayoutParams(dp(44), dp(44)))
@@ -2372,7 +2403,7 @@ class MainActivity : AppCompatActivity() {
                 .joinToString("\n")
             body.addView(guideSection("設定画面での手順", stepsText))
         }
-        val builder = MaterialAlertDialogBuilder(this)
+        val builder = workshopDialog()
             .setTitle(entry.name)
             .setView(body)
         when (plan.primaryAction) {
@@ -2511,7 +2542,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCoolingDialog() {
         openDialog = DIALOG_COOLING
-        MaterialAlertDialogBuilder(this)
+        workshopDialog()
             .setTitle("電池を冷ますには")
             .setMessage(
                 "・重いアプリ（ゲーム・動画）を閉じる\n" +
@@ -2668,7 +2699,11 @@ class MainActivity : AppCompatActivity() {
      * named groups instead of one undifferentiated list.
      */
     private fun groupHeading(text: String): View {
-        val tv = label(text, taTitleMedium, literalColor = colorOnSurface, center = false)
+        val tv = label(text, taTitleMedium, literalColor = colorOnSurface, center = false).apply {
+            setTypeface(typeface, Typeface.BOLD)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.section_stud, 0, 0, 0)
+            compoundDrawablePadding = dp(8)
+        }
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         )
@@ -2856,7 +2891,7 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(slider)
         openDialog = DIALOG_CUSTOM_LEVEL
-        MaterialAlertDialogBuilder(this)
+        workshopDialog()
             .setTitle("通知する残量")
             .setView(container)
             .setPositiveButton("追加") { _, _ ->
@@ -2999,6 +3034,7 @@ class MainActivity : AppCompatActivity() {
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(themeColor(tip.discAttr))
+                setStroke(dp(1), themeColor(com.google.android.material.R.attr.colorOutlineVariant))
             }
         }
         val icon = android.widget.ImageView(this).apply {
@@ -3015,7 +3051,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        val tag = label(tip.group, taBodySmall, literalColor = colorSecondary, center = false)
+        val tag = label(tip.group, taBodySmall, literalColor = colorPrimary, center = false)
         tag.setPadding(0, 0, 0, 0)
         texts.addView(tag)
         val title = label(tip.title, taTitleMedium, literalColor = colorOnSurface, center = false)
