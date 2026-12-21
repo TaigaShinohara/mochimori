@@ -8,7 +8,6 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.text.LineBreaker
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -20,6 +19,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -1304,6 +1304,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // TextView supports Layout's balanced strategy from API 23. Lint only
+    // recognizes the equivalent LineBreaker alias introduced in API 29.
+    @android.annotation.SuppressLint("WrongConstant")
+    private fun TextView.balanceLines() {
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+    }
+
     /**
      * Onboarding copy: full width of the padded column so the
      * sentence wraps with the font scale, instead of a fixed
@@ -1317,7 +1324,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Balance the lines so a large headline does not leave
         // one or two characters alone on the last line.
-        tv.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
+        tv.balanceLines()
         tv.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2202,7 +2209,7 @@ class MainActivity : AppCompatActivity() {
             summary, taBodyMedium,
             literalColor = colorOnSurfaceVariant, center = false,
         )
-        summaryLabel.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
+        summaryLabel.balanceLines()
         summaryLabel.setPadding(0, dp(2), 0, 0)
         headTexts.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         if (!stackLabels) headTexts.addView(summaryLabel)
@@ -2544,7 +2551,7 @@ class MainActivity : AppCompatActivity() {
             SavingChecklist.Item.WIFI ->
                 openSettingsAction(Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
             SavingChecklist.Item.MOBILE_DATA ->
-                openSettingsAction(Settings.ACTION_DATA_USAGE_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
+                openDataUsageSettings()
             SavingChecklist.Item.LOCATION ->
                 openSettingsAction(Settings.ACTION_LOCATION_SOURCE_SETTINGS, null)
             SavingChecklist.Item.NFC ->
@@ -2556,7 +2563,7 @@ class MainActivity : AppCompatActivity() {
             // v0.3.17: the data saver's switch lives on the data
             // usage screen (the same destination as mobile data).
             SavingChecklist.Item.DATA_SAVER ->
-                openSettingsAction(Settings.ACTION_DATA_USAGE_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
+                openDataUsageSettings()
         }
     }
 
@@ -2566,6 +2573,14 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
         } catch (e: Exception) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun openDataUsageSettings() {
+        if (Build.VERSION.SDK_INT >= 28) {
+            openSettingsAction(Settings.ACTION_DATA_USAGE_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
+        } else {
+            openSettingsAction(Settings.ACTION_WIRELESS_SETTINGS, null)
         }
     }
 
@@ -2933,7 +2948,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
         }
-        val valueLabel = label("$customLevelSliderValue%", taTitleLarge, literalColor = colorOnSurface)
+        val valueLabel = label(getString(R.string.battery_percent, customLevelSliderValue), taTitleLarge, literalColor = colorOnSurface)
         container.addView(valueLabel)
         val slider = com.google.android.material.slider.Slider(this).apply {
             valueFrom = 5f
@@ -2945,7 +2960,7 @@ class MainActivity : AppCompatActivity() {
             value = customLevelSliderValue.toFloat()
             addOnChangeListener { _, v, _ ->
                 customLevelSliderValue = v.toInt()
-                valueLabel.text = "${v.toInt()}%"
+                valueLabel.text = getString(R.string.battery_percent, v.toInt())
             }
         }
         container.addView(slider)

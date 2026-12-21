@@ -33,205 +33,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The big central battery. Until v0.3.29 it was drawn in code
- * (the cooling objects became generated image assets in
- * v0.3.28); since v0.4.0 the whole face is a composition of
- * generated diorama parts — see the v0.4.0 note below and
- * [DioramaArt] / [DioramaScene].
- *
- * v0.3.6 redesign, at the user's explicit instruction ("バッテリーは縦に
- * する／中は液体状にアニメーション／できればスマホの角度に合わせて揺
- * れてほしい"):
- * - The body is UPRIGHT again — width : height ≈ 1 : 1.55 — but this is
- *   not the v0.3.3 shape that read as a can: the terminal cap now sits on
- *   TOP centre like a standing dry-cell battery, the proportions are
- *   slimmer, and the interior is a liquid, so the silhouette reads as a
- *   battery at a glance. (The wide 1.7:1 body of v0.3.4/0.3.5 is retired
- *   by the user's direct instruction; see ART_DIRECTION.md.)
- * - The charge is a LIQUID: it fills from the bottom, its surface waves,
- *   and bubbles rise through it — almost still when saving, a little
- *   livelier when burning, steadily rising when charging ("filling up").
- * - The surface SLOSHES with the device's tilt. The accelerometer needs
- *   no permission at all (verified against the official Sensors Overview:
- *   the only sensor permission in the platform is
- *   HIGH_SAMPLING_RATE_SENSORS, required only above the 200 Hz sampling
- *   cap; this view samples at SENSOR_DELAY_UI, ~15 Hz). A low-pass filter
- *   removes hand jitter, and a spring–damper model makes the surface lag,
- *   overshoot and settle like real liquid. The listener is registered
- *   only while this face is attached and its window is visible, and is
- *   unregistered the moment it leaves the screen. Devices without an
- *   accelerometer fall back to the time-based waves alone.
- * - State art is transplanted onto the upright body: cool liquid +
- *   snowflakes balanced around the body when saving; orange liquid +
- *   flames standing from the top around the cap + rougher waves when
- *   burning; the bolt over the liquid + rising bubbles + pulsing glow
- *   while charging.
- * - Haptics (v0.3.5 spec, unchanged): one very weak pulse per animation
- *   loop at the motion's peak — the same phase drives the liquid's waves
- *   and the flames' growth, so the buzz lands on the liquid's biggest
- *   sway. Stops on detach, on the rule switch OFF, on the OS haptic
- *   setting OFF, and when motion is reduced.
- *
- * v0.3.9 particle liquid (user: "パーティクルを使いよりリアルな液体の
- * 動きを表現して"):
- * - The surface is now a PARTICLE CHAIN: every surface sample point is
- *   a particle with its own offset and velocity, spring-coupled to its
- *   neighbours and pulled back to the analytic wave. Ripples therefore
- *   travel along the surface and interfere organically instead of the
- *   whole surface moving as one rigid formula. Splash energy injects
- *   impulses into random particles; droplet landings kick the nearby
- *   particles.
- * - Droplets are real particles from a fixed pool: gravity, velocity,
- *   wall bounces inside the shell, and a landing that feeds its
- *   momentum back into the surface chain as a ripple (plus a chance
- *   of a small secondary droplet). Nothing is allocated per frame.
- * - Bubbles are particles too: each has its own position, rise speed
- *   and wobble, and respawns at the bottom when it reaches the
- *   surface — no more lock-step deterministic cycle.
- *
- * v0.3.19 variable size (user: "ホーム画面はスクロール無しでコンテンツ
- * が見れるようにしたい"): the home slot is no longer a fixed 320dp —
- * it flexes between a floor and 320dp so the whole home screen fits
- * without scrolling, and this view's geometry follows the slot it is
- * given. The body's rect comes from the shared bodyRectDp() formula
- * (the home screen's glass plate mirrored the same function until
- * v0.3.20; the plate is gone in v0.3.21 and the formula is now this
- * view's alone): the flame/cap headroom and the shadow zone scale
- * with the slot height instead of staying at their 320dp values,
- * and the decorative sizes that were tuned at full size
- * (cap height, shell inset and radii, outline and meniscus strokes,
- * crystal radii, wave amplitudes) scale by sizeScale so
- * a small face is the same face, smaller — never a clipped or
- * squashed one. At a 320dp slot every number reduces to exactly the
- * pre-v0.3.19 geometry.
- *
- * v0.3.10 glass vessel (user: "UIアートはシンプルガラスにしよう" —
- * audit docs/GLASS_REVIEW_v0.3.9.md): the body was drawn as a glass
- * vessel in the same language as the app's GlassDrawable surfaces —
- * a translucent role-tint shell, a 1dp specular rim, a soft left
- * reflection band, cavity depth shading and a lightened outline top.
- *
- * v0.3.21 plain vessel (user: "Material Design スキルで全体を見直
- * して。無駄な装飾を消して"; audit docs/M3_REVIEW_v0.3.20.md F-4):
- * the glass treatment and the decorative layer are removed with the
- * rest of the app's Simple Glass. The shell is the state container
- * colour as an opaque solid, the outline is the state colour as a
- * solid stroke, and the cavity is the same neutral it was. Gone:
- * the aura behind the body, the ground shadow, the sparkles around
- * the cool face, the embers above the flames, the gloss band, the
- * specular rim, the cavity shading, the bolt's glow and edge
- * highlight, the crystals' halo pass and the cap's highlight line.
- * Kept, because they ARE the state language: the liquid (its depth
- * gradient stays — it is how the level reads), the waves, ripples,
- * droplets and bubbles, the tilt, the layered flames, the snow
- * crystals, the bolt, and the cap's metal gradient. The bottom zone
- * of bodyRectDp stays in the geometry (the home layout's spacing
- * was tuned with it) even though nothing is drawn in it now.
- *
- * v0.3.23 simple face (user chose design plan E, "ミニマル白", from
- * generated mock-ups, and instructed the face directly: "バッテリー
- * をキャラにするのはいい。ただし顔は目を点にし、目と口だけのシン
- * プルな顔がいい"): the battery is now a CHARACTER with the
- * simplest possible face — two dot eyes and a mouth, nothing else.
- * No highlights in the eyes, no brows, no cheeks. The flames and
- * snow crystals that used to carry the state around the body are
- * retired with it: state is now carried by the liquid's colour and
- * motion (unchanged) plus the mouth's minimal shape change —
- * a calm smile arc while saving or charging, a small open mouth
- * while not saving, a short flat line while the state is unknown.
- * The eyes blink, briefly, on the animation clock (dots squash to
- * slits); with motion reduced they simply stay open. The bolt
- * stays as the charging state's marker (it was never a face part:
- * it appears only while charging, so it cannot be misread). The
- * haptics are untouched — their pulses were always timed to the
- * liquid's phase, not to the flames' drawing.
- *
- * v0.3.27 burning → cooling (user proposal, approved from the
- * generated mock-up board v4: 「節電できてないときは燃えている。
- * チェックリストを埋めるほど冷ますオブジェクトが増えていきバッ
- * テリーが冷めていく」): the state expression gains a second axis —
- * the checklist's heat, decided by the pure [HeatScene] from the
- * normal tier's verdicts and handed in via [heatScene].
- * - The body gains the battery read the mock-up asked for: a
- *   metal rim band across the top of the shell, under the terminal
- *   cap (the cap itself is unchanged).
- * - Geometric flames stand around the body again — flat vector
- *   shapes this time, not the layered beziers retired in v0.3.23 —
- *   growing in number, size and redness with the heat, swaying
- *   gently on the existing animation clock. A measurably hot
- *   battery (temperature NG) keeps a small flame even when the
- *   rest of the list is filled (HeatScene's honest floor).
- * - The liquid's colour follows the heat between three
- *   character-only anchors (pale blue → pale peach → deep red,
- *   HeatScene.liquidColor); its bubbles run faster and more
- *   numerous the hotter it is. The shell's container tint blends
- *   between the cool and warning containers on the same axis.
- * - One cooling object per OK checklist item gathers around the
- *   body (parasol / wind chime / ice / air conditioner / fan /
- *   shaved ice / snowman — the fixed mapping in HeatScene),
- *   drawn as small geometric shapes, kept to the body's
- *   neighbourhood so the plan-E minimal white around it is
- *   untouched. The fan's blades turn slowly.
- * - The mouth follows the heat too: a wavy trembling line when
- *   hot, a flat line on the way, the calm smile arc when cool.
- * Charging keeps the v0.3.23 expression untouched (no flames,
- * cool liquid, the bolt); with no heat verdict (heat == null)
- * everything falls back to the plain v0.3.23 face.
- *
- * v0.3.8 liquid pass (user: "さらに滑らかに／器内をバシャバシャと"):
- * - Smoothness: the surface is sampled at 44 points and drawn as a
- *   midpoint-quadratic curve (no polyline facets), a third fine wave
- *   component rides on the two travelling waves, and the spring physics
- *   integrates in ≤8ms sub-steps on the animator's real frame interval,
- *   so the motion stays smooth even when frames arrive unevenly.
- * - Splashing: a shake or a sharp tilt injects energy (measured from
- *   the linear acceleration and the surface's own spring velocity).
- *   While the energy lasts, the waves grow, a counter-wave reflects
- *   back off the far wall, and small droplets leap from the surface
- *   and fall back — always inside the shell (the liquid's clip).
- *   Held quietly, everything settles back to the calm v0.3.6 motion.
- *   The cool face splashes at less than half strength: stillness
- *   stays its lead. Splash peaks also get a haptic pulse, its
- *   amplitude scaled by the splash energy (see maybeSplashHaptic).
- * - When the OS animator scale is 0, everything is a still image: the
- *   liquid surface is level and frozen, the tilt sensor is never
- *   registered, flames stand upright, bubbles/particles freeze mid-way.
- *
- * v0.4.0 diorama composition (the user's decision, approving
- * the design drafted in proposals/diorama-integration-design.md:
- * 「この設計で実装して」): the drawn vessel is retired. The face
- * is now composed, back to front, from generated miniature-
- * diorama parts ([DioramaArt]): a painted backdrop board and a
- * ground chosen by the heat, the LIQUID (still this view's
- * particle liquid, unchanged — level, heat colour, waves,
- * droplets, bubbles, tilt and splash all survive), the body
- * photograph — whose window is a real hole, so the liquid shows
- * through it — the face parts as images (dot-eye beads and
- * mouths; blinking swaps the eye pair image on the same ~4.6 s
- * clock), then the state's cast: image flames (breathing via a
- * small scale/bob transform on the animation clock), the earned
- * cooling objects (the diorama re-cuts of the same seven; the
- * air conditioner moved to the upper LEFT and the fan kept at
- * the middle right, so the two no longer overlap), sweat and
- * steam at the top heat stage, the lightning part while
- * charging (it replaces the drawn bolt), and the reward
- * decorations at heat 0. Which parts appear is decided by the
- * pure [DioramaScene] from the unchanged [HeatScene] verdict;
- * the shell, cavity, rim band, cap and outline drawings are
- * gone — they are IN the body photograph now. The widget still
- * follows with the same parts (WidgetFaceRenderer).
- *
- * v0.4.1 minimal scene (the user's on-device verdict on
- * v0.4.0: 「ゴチャゴチャしてる。まずは装飾無しで本体と液体
- * だけ表示してみて」): while [MINIMAL_SCENE] is on, the face
- * draws ONLY the liquid and the body photograph over it — no
- * backdrop board, no ground, no face parts, no flames, cooling
- * objects, sweat, steam, decorations or lightning. The slot's
- * ground is the app's plain surface background again. The full
- * composition code and [DioramaScene] stay in place below the
- * flag so the cast can return in stages. The body photograph
- * itself was also regenerated (green-screen chroma key — see
- * [DioramaArt]) because its cut-out edge read jagged.
+ * The home and onboarding miniature shares its stage, window and face
+ * geometry with [WidgetFaceRenderer]. The live view also responds to tilt,
+ * animates the liquid and blinks. Keep the liquid behind the transparent
+ * window and the charging bolt above it in both day and night scenes.
  *
  * Colours are resolved from the theme's fixed state roles, so Dynamic
  * Color never changes what the faces mean. State is never carried by
@@ -294,7 +99,7 @@ class BatteryFaceView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
-            if (INTEGRATED_STAGE && lastW > 0 && lastH > 0) {
+            if (lastW > 0 && lastH > 0) {
                 val spec = DioramaArt.miniature(isDarkTheme())
                 if (spec != activeSpec) updateGeometry(lastW, lastH, spec)
             }
@@ -671,7 +476,6 @@ class BatteryFaceView @JvmOverloads constructor(
     private val backEdgePath = Path()
     private val glintPath = Path()
     private val clipPath = Path()
-    private val groundRect = RectF() // scratch rect (the ground band)
     private val glassRect = RectF() // scratch rect (glass highlight bar)
 
     // ---- Geometry cached in onSizeChanged.
@@ -698,28 +502,14 @@ class BatteryFaceView @JvmOverloads constructor(
     private fun updateGeometry(w: Int, h: Int, spec: DioramaArt.StageSpec) {
         sizeScale = (h / density / 320f).coerceIn(0.45f, 1f)
         layerRect.set(0f, 0f, w.toFloat(), h.toFloat())
-        if (INTEGRATED_STAGE) {
-            activeSpec = spec
-            val stageDp = stageRectDp(w / density, h / density, spec)
-            stageRect.set(
-                stageDp.left * density, stageDp.top * density,
-                stageDp.right * density, stageDp.bottom * density,
-            )
-            bodyRect.set(stageRect)
-            DioramaArt.computeWindowRect(stageRect, spec, innerRect)
-        } else {
-            val bodyDp = bodyRectDp(w / density, h / density)
-            val left = bodyDp.left * density
-            val top = bodyDp.top * density
-            val bodyW = bodyDp.width() * density
-            val bodyH = bodyDp.height() * density
-            bodyRect.set(left, top, left + bodyW, top + bodyH)
-            val pad = bodyW * 0.018f
-            innerRect.set(
-                left + bodyW * DioramaArt.WIN_L - pad, top + bodyH * DioramaArt.WIN_T - pad,
-                left + bodyW * DioramaArt.WIN_R + pad, top + bodyH * DioramaArt.WIN_B + pad,
-            )
-        }
+        activeSpec = spec
+        val stageDp = stageRectDp(w / density, h / density, spec)
+        stageRect.set(
+            stageDp.left * density, stageDp.top * density,
+            stageDp.right * density, stageDp.bottom * density,
+        )
+        bodyRect.set(stageRect)
+        DioramaArt.computeWindowRect(stageRect, spec, innerRect)
         buildGlassShaders(innerRect)
         coolPalette.build(innerRect)
         hotPalette.build(innerRect)
@@ -1061,181 +851,32 @@ class BatteryFaceView @JvmOverloads constructor(
 
     private fun drawFace(canvas: Canvas, kind: FaceKind) {
         val palette = paletteFor(kind)
-        if (INTEGRATED_STAGE) {
-            val dio = currentDecision(kind)
-            val spec = DioramaArt.miniature(isDarkTheme())
-            if (spec != activeSpec && lastW > 0 && lastH > 0) {
-                updateGeometry(lastW, lastH, spec)
-            }
-            val dark = isDarkTheme()
-            DioramaArt.drawStagePedestalShadow(canvas, stageRect, spec, dark)
-            drawLiquid(canvas, palette, kind)
-            DioramaArt.drawInto(canvas, resources, spec.bodyPart, stageRect)
-            if (kind == FaceKind.CHARGING) {
-                drawLightning(canvas)
-            }
-            val eyes = if (blinkScale() < 0.55f) DioramaArt.Part.EYES_CLOSED else DioramaArt.Part.EYES_OPEN
-            DioramaArt.drawStageFace(canvas, resources, stageRect, spec, eyes, dio.mouth)
-            return
-        }
-        if (MINIMAL_SCENE) {
-            // v0.4.1 minimal scene: the liquid and the body
-            // photograph, nothing else (see the class doc). The
-            // liquid's clip is the new body's window (onSizeChanged
-            // reads DioramaArt.WIN_*), so the still-animated liquid
-            // shows through the real hole exactly as before.
-            drawLiquid(canvas, palette, kind)
-            DioramaArt.drawInto(canvas, resources, DioramaArt.Part.BODY, bodyRect)
-            return
-        }
         val dio = currentDecision(kind)
-
-        // The diorama composition (v0.4.0), back to front, in the
-        // approved design's order: backdrop board → ground →
-        // liquid → body → face → the state's cast around the body.
-        // DioramaScene decides which parts appear; this only
-        // paints. (Until v0.3.29 the flames and objects stood
-        // BEHIND the drawn body; in the composition they stand
-        // in front of the photograph's base, as they did in the
-        // approved composite tests.)
-        drawBackdrop(canvas, dio)
-        drawGround(canvas, dio)
+        val spec = DioramaArt.miniature(isDarkTheme())
+        if (spec != activeSpec && lastW > 0 && lastH > 0) {
+            updateGeometry(lastW, lastH, spec)
+        }
+        val dark = isDarkTheme()
+        DioramaArt.drawStagePedestalShadow(canvas, stageRect, spec, dark)
         drawLiquid(canvas, palette, kind)
-        DioramaArt.drawInto(canvas, resources, DioramaArt.Part.BODY, bodyRect)
-
-        // The lightning part is the charging state's marker,
-        // drawn over the window as the bolt was (charging only —
-        // never a decoration).
+        DioramaArt.drawInto(canvas, resources, spec.bodyPart, stageRect)
         if (kind == FaceKind.CHARGING) {
             drawLightning(canvas)
         }
-        drawFaceImages(canvas, dio)
-
-        val scene = heatScene
-        if (scene != null && kind != FaceKind.UNKNOWN) {
-            if (dio.flame != DioramaScene.Flame.NONE) {
-                drawFlames(canvas, dio.flame)
-            }
-            if (scene.objects.isNotEmpty()) {
-                drawCoolObjects(canvas, scene)
-            }
-        }
-        if (dio.sweat) drawSweat(canvas)
-        if (dio.steam) drawSteam(canvas)
-        if (dio.decorations) drawDecorations(canvas)
-    }
-
-    /** The backdrop board fills the whole face slot (cover-cropped). */
-    private fun drawBackdrop(canvas: Canvas, dio: DioramaScene.Decision) {
-        DioramaArt.drawCover(canvas, resources, DioramaArt.backdropPart(dio.backdrop), layerRect)
-    }
-
-    /**
-     * The ground: the miniature base disc, stretched into a wide
-     * band under the body (the squash is deliberate — the disc
-     * photographs are near-square, the ground's job in the
-     * composition is a floor line, exactly as in the approved
-     * composite tests).
-     */
-    private fun drawGround(canvas: Canvas, dio: DioramaScene.Decision) {
-        val w = layerRect.width() * 1.15f
-        val h = layerRect.width() * 0.30f
-        val cx = layerRect.centerX()
-        val cy = bodyRect.bottom + layerRect.height() * 0.015f
-        groundRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
-        DioramaArt.drawInto(canvas, resources, DioramaArt.groundPart(dio.ground), groundRect)
+        val eyes = if (blinkScale() < 0.55f) DioramaArt.Part.EYES_CLOSED else DioramaArt.Part.EYES_OPEN
+        DioramaArt.drawStageFace(canvas, resources, stageRect, spec, eyes, dio.mouth)
     }
 
     /** The charging marker: the lightning part over the window,
      *  breathing very slightly on the animation clock. */
     private fun drawLightning(canvas: Canvas) {
-        val h = if (INTEGRATED_STAGE) innerRect.height() * 0.58f else bodyRect.height() * 0.34f
+        val h = innerRect.height() * 0.58f
         val pulse = 1f + 0.03f * sin(splashClock * 2.2f).toFloat()
         DioramaArt.drawCentered(
             canvas, resources, DioramaArt.Part.LIGHTNING,
             innerRect.centerX(), innerRect.centerY(), h, h, scale = pulse,
         )
     }
-
-    /**
-     * Sweat at the top heat stage: the big drop slides down the
-     * body's left side, the small one sits up by the cap — both
-     * bob gently on the animation clock (a still face freezes
-     * them mid-bob, as it freezes everything).
-     */
-    private fun drawSweat(canvas: Canvas) {
-        val bw = bodyRect.width()
-        val bh = bodyRect.height()
-        val bobA = sin(splashClock * 2.3f).toFloat() * dp(1.6f)
-        val bobB = sin(splashClock * 2.3f + 1.4f).toFloat() * dp(1.6f)
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.SWEAT_BIG,
-            bodyRect.left - bw * 0.015f, bodyRect.top + bh * 0.42f + bobA, bh * 0.30f, bh * 0.30f,
-        )
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.SWEAT_SMALL,
-            bodyRect.right + bw * 0.01f, bodyRect.top + bh * 0.16f + bobB, bh * 0.15f, bh * 0.15f,
-        )
-    }
-
-    /** Steam curling off the terminal cap at the top heat stage:
-     *  a slow rise loop with a soft alpha breathing. */
-    private fun drawSteam(canvas: Canvas) {
-        val bh = bodyRect.height()
-        val rise = frac(splashClock * 0.11f)
-        val alpha = (185f + 60f * sin(splashClock * 1.7f).toFloat()).toInt().coerceIn(0, 255)
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.STEAM,
-            bodyRect.centerX(), bodyRect.top - bh * 0.09f - rise * bh * 0.02f,
-            bh * 0.30f, bh * 0.30f, alpha = alpha,
-        )
-    }
-
-    /**
-     * The heat-0 reward decorations (design §4): the penguin and
-     * the watermelon stand on the ground in front of the body,
-     * the sparkle twinkles and the snowflake drifts in the sky.
-     * Only ever at heat exactly 0 — the middle stages stay bare.
-     */
-    private fun drawDecorations(canvas: Canvas) {
-        val bw = bodyRect.width()
-        val bh = bodyRect.height()
-        val base = bodyRect.bottom
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.PENGUIN,
-            bodyRect.centerX() - bw * 0.50f, base - bh * 0.09f, bh * 0.20f, bh * 0.20f,
-        )
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.WATERMELON,
-            bodyRect.centerX() + bw * 0.53f, base - bh * 0.055f, bw * 0.20f, bw * 0.20f,
-        )
-        val twinkle = 1f + 0.13f * sin(splashClock * 1.9f).toFloat()
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.SPARKLE,
-            layerRect.left + layerRect.width() * 0.15f, layerRect.top + layerRect.height() * 0.10f,
-            bw * 0.12f, bw * 0.12f, scale = twinkle,
-        )
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.Part.SNOWFLAKE,
-            layerRect.left + layerRect.width() * 0.86f,
-            layerRect.top + layerRect.height() * 0.09f + sin(splashClock * 1.3f).toFloat() * dp(1.5f),
-            bw * 0.13f, bw * 0.13f,
-        )
-    }
-
-    // ---------------- The simple face (v0.3.23) ----------------
-    //
-    // Two dot eyes and a mouth — the whole face, at the user's
-    // direct instruction. No eye highlights, no brows, no cheeks.
-    // The marks sit in the body's upper area and are drawn last,
-    // over the cavity and the liquid alike, in the state colour
-    // deepened toward black so they stay readable over the pale
-    // liquid surface and the neutral cavity in both themes.
-    // The mouth is the only part that changes with the state:
-    //   saving / charging: a calm smile arc
-    //   not saving:        a small open mouth (a plain oval)
-    //   unknown:           a short flat line — no verdict, no face
-    //                      pretending to one
 
     /** Vertical squash of the dot eyes: 1 open, ~0.12 mid-blink. */
     private fun blinkScale(): Float {
@@ -1252,134 +893,9 @@ class BatteryFaceView @JvmOverloads constructor(
         return 1f - sin(p * Math.PI).toFloat() * 0.88f
     }
 
-    /**
-     * The face as images (v0.4.0): the diorama parts on the flat
-     * resin band above the window (the band runs from the cap's
-     * base, ~14% of the body height, to the window frame's top,
-     * ~39% — the face is centred in it: eyes at 25%, mouth at
-     * 34.5%).
-     *
-     * The eyes are the canonical pair canvas (880×320, centres at
-     * 240/640 × 160 — see DioramaArt): drawn 0.50 × body width,
-     * so the beads land 0.227 × body width apart and ~0.085 wide,
-     * a step bolder than the drawn dots they replace (0.031
-     * apart, in the mock-up the beads read larger than the
-     * drawing). Blinking swaps the pair image when the blink
-     * clock's dip (blinkScale, the v0.3.23 clock, unchanged)
-     * passes halfway — a still face keeps its eyes open, as
-     * before. The mouth is the one image DioramaScene chose,
-     * drawn at a per-shape width so the four read at a similar
-     * visual weight.
-     */
-    private fun drawFaceImages(canvas: Canvas, dio: DioramaScene.Decision) {
-        val bw = bodyRect.width()
-        val bh = bodyRect.height()
-        val eyeW = bw * 0.50f
-        val eyeH = eyeW * (320f / 880f)
-        val eyes = if (blinkScale() < 0.55f) DioramaArt.Part.EYES_CLOSED else DioramaArt.Part.EYES_OPEN
-        DioramaArt.drawCentered(
-            canvas, resources, eyes,
-            bodyRect.centerX(), bodyRect.top + bh * 0.25f, eyeW, eyeH,
-        )
-        val mouthW = when (dio.mouth) {
-            DioramaScene.Mouth.SMILE -> bw * 0.22f
-            DioramaScene.Mouth.FLAT -> bw * 0.20f
-            DioramaScene.Mouth.OPEN -> bw * 0.14f
-            DioramaScene.Mouth.ZIGZAG -> bw * 0.25f
-        }
-        DioramaArt.drawCentered(
-            canvas, resources, DioramaArt.mouthPart(dio.mouth),
-            bodyRect.centerX(), bodyRect.top + bh * 0.345f, mouthW, mouthW,
-        )
-    }
-
-    // ---------------- Heat expression (v0.3.27; diorama parts since v0.4.0) ----------------
-    //
-    // The flames and cooling objects around the body. Until
-    // v0.3.29 the flames were drawn shapes and the objects flat
-    // image assets; since v0.4.0 both are diorama parts
-    // (DioramaArt), still at the seats and counts the heat
-    // expression has always used — only the rendering changed.
-    // Sizes derive from the body's rect, so they scale with the
-    // face like everything else. The only motion is the flames'
-    // breathing and the sweat / steam / decoration transforms,
-    // all on the existing animation clock (splashClock) — a
-    // still face (reduced motion) gets the same picture, frozen.
-
     /** Bubble count for a heat activity: 5 (calm) … 22 (hottest). */
     private fun heatBubbleCount(activity: Float): Int =
         (5f + 17f * activity).roundToInt().coerceIn(0, BUBBLE_POOL)
-
-    /**
-     * The flames (v0.4.0): one diorama flame image per stage —
-     * small / medium / large, chosen by DioramaScene — standing
-     * at the same anchors, counts and sizes the drawn flames
-     * used (FLAME_ANCHORS / FLAME_COUNTS / FLAME_SCALES, the
-     * mock-up's seats). The drawn flame's sway becomes a gentle
-     * scale breathing plus a small bob on the animation clock:
-     * the photograph must not be sheared or leaned, so it pulses
-     * instead. The images carry their own colours (the stage IS
-     * the size), so the drawn flames' heat-blended palette is
-     * retired with them.
-     */
-    private fun drawFlames(canvas: Canvas, flame: DioramaScene.Flame) {
-        val part = DioramaArt.flamePart(flame) ?: return
-        val level = when (flame) {
-            DioramaScene.Flame.SMALL -> 1
-            DioramaScene.Flame.MEDIUM -> 2
-            DioramaScene.Flame.LARGE -> 3
-            DioramaScene.Flame.NONE -> 0
-        }
-        val count = FLAME_COUNTS[level]
-        val levelScale = FLAME_SCALES[level]
-        val unit = bodyRect.width() * 0.26f
-        for (i in 0 until count) {
-            val a = FLAME_ANCHORS[i]
-            val bx = bodyRect.left + bodyRect.width() * a[0]
-            val by = bodyRect.top + bodyRect.height() * a[1]
-            val h = unit * a[2] * levelScale
-            val pulse = 1f + 0.05f * sin(splashClock * 2.6f + i * 1.7f).toFloat()
-            val bob = sin(splashClock * 2.2f + i * 2.3f).toFloat() * unit * 0.02f
-            DioramaArt.drawCentered(
-                canvas, resources, part,
-                bx, by - h / 2f + bob, h * 0.62f, h, scale = pulse,
-            )
-        }
-    }
-
-    private fun drawCoolObjects(canvas: Canvas, scene: HeatScene.Scene) {
-        val s = bodyRect.width() * 0.26f
-        // Fixed enum order, so overlapping neighbours layer the
-        // same way on every frame. The objects are the diorama
-        // re-cuts of the v0.3.28 set (DioramaArt), drawn at the
-        // same seats and size as ever.
-        for (obj in COOL_OBJECTS) {
-            if (obj !in scene.objects) continue
-            val a = objectAnchor(obj)
-            val cx = bodyRect.left + bodyRect.width() * a[0]
-            val cy = bodyRect.top + bodyRect.height() * a[1]
-            DioramaArt.drawCentered(canvas, resources, DioramaArt.coolObjectPart(obj), cx, cy, s, s)
-        }
-    }
-
-    /** Each object's fixed seat around the body (fractions of the
-     *  body's width / height from its top-left). The ring stays in
-     *  the body's neighbourhood — the minimal white around the
-     *  face slot is not touched. v0.4.0: the air conditioner moved
-     *  from the upper RIGHT to the upper LEFT and the parasol
-     *  took the upper right (the design's overlap fix: at full
-     *  set the air conditioner and the fan used to stack on the
-     *  right side; now the left column reads aircon / wind
-     *  chime / ice and the right parasol / fan / shaved ice). */
-    private fun objectAnchor(obj: HeatScene.CoolObject): FloatArray = when (obj) {
-        HeatScene.CoolObject.PARASOL -> floatArrayOf(1.19f, 0.06f)
-        HeatScene.CoolObject.AIRCON -> floatArrayOf(-0.19f, 0.04f)
-        HeatScene.CoolObject.WINDBELL -> floatArrayOf(-0.19f, 0.34f)
-        HeatScene.CoolObject.FAN -> floatArrayOf(1.19f, 0.40f)
-        HeatScene.CoolObject.ICE -> floatArrayOf(-0.19f, 0.68f)
-        HeatScene.CoolObject.SHAVED_ICE -> floatArrayOf(1.19f, 0.72f)
-        HeatScene.CoolObject.SNOWMAN -> floatArrayOf(-0.18f, 0.94f)
-    }
 
     // Surface sample buffers (fields, reused every frame — no onDraw
     // allocation). SURFACE_STEPS + 1 points across the inner width.
@@ -1481,7 +997,7 @@ class BatteryFaceView @JvmOverloads constructor(
      */
     private fun drawLiquid(canvas: Canvas, palette: Palette, kind: FaceKind) {
         if (innerRect.width() <= 0f || innerRect.height() <= 0f) return
-        val innerRadius = innerRect.width() * (if (INTEGRATED_STAGE) activeSpec.winRadiusRatio else 0.291f)
+        val innerRadius = innerRect.width() * activeSpec.winRadiusRatio
 
         clipPath.reset()
         clipPath.addRoundRect(innerRect, innerRadius, innerRadius, Path.Direction.CW)
@@ -1740,28 +1256,15 @@ class BatteryFaceView @JvmOverloads constructor(
 
     companion object {
         /**
-         * Integrated battery + pedestal base with liquid, face parts
-         * (split-eye blink + mouth) and charging lightning. Hotter
-         * stages switch automatically once the "battery + ground"
-         * spec is wired in [DioramaArt.stageSpec].
-         * (WidgetFaceRenderer keeps its own copy — the two must agree.)
-         */
-        const val INTEGRATED_STAGE = true
-
-        /** Legacy v0.4.1 minimal scene (used only when INTEGRATED_STAGE is false). */
-        const val MINIMAL_SCENE = false
-
-        /**
          * Rect (dp) for an integrated battery + pedestal base image inside
          * the face slot. Delegates to [DioramaArt.computeStageBounds] so
-         * headroom for the parasol / cap steam / pedestal shadow turns on
-         * automatically with [DioramaArt.STAGE_PROPS_READY].
+         * both the live face and widget reserve room for the pedestal shadow.
          */
         fun stageRectDp(
             slotWDp: Float,
             slotHDp: Float,
             spec: DioramaArt.StageSpec,
-            includePropHeadroom: Boolean = DioramaArt.STAGE_PROPS_READY,
+            includePropHeadroom: Boolean = true,
         ): RectF {
             val zoneScale = (slotHDp / 320f).coerceAtMost(1f)
             val topZone = 10f * zoneScale
@@ -1819,25 +1322,6 @@ class BatteryFaceView @JvmOverloads constructor(
         private const val SURFACE_STEPS = LiquidPhysics.DEFAULT_COLS
         private const val BUBBLE_POOL = LiquidPhysics.BUBBLE_POOL
 
-        // Heat expression (v0.3.27): flame anchors around the body
-        // (x / base-y as fractions of the body's width / height,
-        // relative size), in the order they appear as the flame
-        // level rises; counts and size scales per level 0…3. Since
-        // v0.4.0 they seat the diorama flame images; the drawn
-        // flames' colour axis (pale coral → deep red) is retired —
-        // each stage's image carries its own colour now.
-        private val FLAME_ANCHORS = arrayOf(
-            floatArrayOf(0.16f, 0.0f, 1.0f),
-            floatArrayOf(0.84f, 0.0f, 1.0f),
-            floatArrayOf(-0.04f, 0.32f, 0.85f),
-            floatArrayOf(1.04f, 0.32f, 0.85f),
-            floatArrayOf(0.50f, -0.03f, 1.15f),
-            floatArrayOf(-0.05f, 0.66f, 0.75f),
-            floatArrayOf(1.05f, 0.66f, 0.75f),
-        )
-        private val FLAME_COUNTS = intArrayOf(0, 3, 5, 7)
-        private val FLAME_SCALES = floatArrayOf(0f, 0.55f, 0.8f, 1.05f)
-        private val COOL_OBJECTS = HeatScene.CoolObject.values()
         private val EMPHASIZED_INTERPOLATOR by lazy(LazyThreadSafetyMode.NONE) {
             PathInterpolator(0.2f, 0f, 0f, 1f)
         }

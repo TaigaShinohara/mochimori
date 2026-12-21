@@ -12,15 +12,12 @@
   Type scale and component defaults (button shapes, switch, navigation bar
   indicator, text appearances) come from the Material3 theme itself; the
   shape appearances below pin the project's shape tokens to the M3 shape
-  scale (extraSmall 4 / small 8 / medium 12 / large 16 / extraLarge 28).
+  scale (small 8 / medium 12 / large 16).
 -->
 <resources>
 
     <!-- Shape tokens (M3 scale). Pills stay reserved for buttons and the
          navigation indicator; cards use Medium, the face keeps its own. -->
-    <style name="ShapeAppearance.Mochi.ExtraSmall" parent="ShapeAppearance.Material3.Corner.ExtraSmall">
-        <item name="cornerSize">4dp</item>
-    </style>
     <style name="ShapeAppearance.Mochi.Small" parent="ShapeAppearance.Material3.Corner.Small">
         <item name="cornerSize">8dp</item>
     </style>
@@ -29,9 +26,6 @@
     </style>
     <style name="ShapeAppearance.Mochi.Large" parent="ShapeAppearance.Material3.Corner.Large">
         <item name="cornerSize">16dp</item>
-    </style>
-    <style name="ShapeAppearance.Mochi.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
-        <item name="cornerSize">28dp</item>
     </style>
 
     <style name="Theme.MochiMori" parent="Theme.Material3.DayNight.NoActionBar">

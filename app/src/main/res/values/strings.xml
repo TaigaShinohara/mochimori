@@ -3,4 +3,8 @@
     <!-- Widget picker description (v0.3.12). -->
     <string name="widget_description">電池の状態を静かに見守ります</string>
     <string name="widget_sample_percent" translatable="false">76%</string>
+    <string name="battery_percent">%1$d%%</string>
+    <string name="nav_home">ホーム</string>
+    <string name="nav_tips">コツ</string>
+    <string name="action_settings">設定</string>
 </resources>
