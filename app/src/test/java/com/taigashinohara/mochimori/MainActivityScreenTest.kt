@@ -424,7 +424,7 @@ class MainActivityScreenTest {
     fun settingsScreen_rendersNonBlank() {
         val activity = launch(onboardingDone = true)
         openSettings(activity)
-        assertNonBlank(activity, "残量で自動で変わる")
+        assertNonBlank(activity, "残量に応じた節電")
         capture(activity.window.decorView, "settingsScreen_rendersNonBlank")
     }
 
@@ -449,6 +449,12 @@ class MainActivityScreenTest {
         val activity = launch(onboardingDone = true)
         selectTab(activity, R.id.nav_tips)
         assertNonBlank(activity, "充電のコツ")
+        val headings = allViews(activity.window.decorView).filterIsInstance<TextView>()
+            .filter { androidx.core.view.ViewCompat.isAccessibilityHeading(it) }
+            .map { it.text.toString() }
+        assertEquals("page and eight tips", 9, headings.size)
+        assertEquals("充電のコツ", headings.first())
+        assertEquals("夜間は最適化充電を使う", headings.last())
         capture(activity.window.decorView, "tipsScreen_rendersNonBlank")
     }
 
@@ -473,7 +479,7 @@ class MainActivityScreenTest {
         // while a pushed screen is up, and the toolbar offers the
         // way back (its navigation click is wired to home).
         openSettings(activity)
-        assertNonBlank(activity, "残量で自動で変わる", "自動節電")
+        assertNonBlank(activity, "残量に応じた節電", "自動節電")
         assertEquals(
             "bottom nav must hide on a pushed screen",
             View.GONE, bottomNav(activity).visibility,
@@ -545,7 +551,7 @@ class MainActivityScreenTest {
         controller.recreate()
         val recreated = controller.get()
         settle(recreated.window.decorView)
-        assertNonBlank(recreated, "残量で自動で変わる")
+        assertNonBlank(recreated, "残量に応じた節電")
         assertEquals("設定", toolbar(recreated).title?.toString())
         assertEquals(
             "bottom nav must stay hidden on the restored pushed screen",
@@ -590,7 +596,7 @@ class MainActivityScreenTest {
         controller.visible()
         val after = controller.get()
         settle(after.window.decorView)
-        assertNonBlank(after, "残量で自動で変わる")
+        assertNonBlank(after, "残量に応じた節電")
         assertEquals("設定", toolbar(after).title?.toString())
     }
 
@@ -647,7 +653,7 @@ class MainActivityScreenTest {
         controller.newIntent(toSettings)
         var activity = controller.get()
         settle(activity.window.decorView)
-        assertNonBlank(activity, "残量で自動で変わる")
+        assertNonBlank(activity, "残量に応じた節電")
         // A plain intent (the widget tap carries no extra) lands home.
         controller.newIntent(Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java))
         activity = controller.get()
@@ -692,7 +698,7 @@ class MainActivityScreenTest {
         // what this pins is that the primary button LEAVES the
         // sheet towards it (T-7).
         val started = shadowOf(activity).nextStartedActivity
-        val onSettings = texts(root).any { it.contains("残量で自動で変わる") }
+        val onSettings = texts(root).any { it.contains("残量に応じた節電") }
         assertTrue(
             "sheet primary must lead to its destination",
             started?.action == Settings.ACTION_MANAGE_WRITE_SETTINGS || onSettings,
