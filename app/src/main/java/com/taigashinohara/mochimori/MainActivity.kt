@@ -1529,7 +1529,10 @@ class MainActivity : AppCompatActivity() {
         // is still the widget label's and the spoken status's
         // source (DESIGN §9).
         if (result.reason.isNotEmpty()) {
-            col.addView(label(result.reason, taBodyLarge, literalColor = colorOnSurface))
+            val reason = if (result.state == BatteryJudge.State.UNKNOWN) {
+                "水位は電池の残量を表します"
+            } else result.reason
+            col.addView(label(reason, taBodyLarge, literalColor = colorOnSurface))
         }
         if (s.isHot && result.fixKind != BatteryJudge.FixKind.HEAT) {
             col.addView(label("電池が熱い（${"%.1f".format(s.tempC)}℃）", taBodyLarge, literalColor = colorOnSurface))
@@ -1849,15 +1852,16 @@ class MainActivity : AppCompatActivity() {
         // enough to say one honestly). Watt-hours and the yen-per-kWh
         // price stay on the smaller detail line under that.
         val summary = panel(col)
-        summary.addView(label("節電の貯金", taTitleLarge, literalColor = colorOnSurface, center = false))
+        summary.addView(sectionTitle("節電の貯金"))
         val total = label(
-            "電気代の目安は ${SavingsMath.formatYen(savings.totalWh)}",
+            "電気代の目安　${SavingsMath.formatYen(savings.totalWh)}",
             taBodyLarge, literalColor = colorOnSurface, center = false,
         )
+        total.setTypeface(total.typeface, Typeface.BOLD)
         val totalLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         )
-        totalLp.topMargin = dp(12)
+        totalLp.topMargin = dp(4)
         total.layoutParams = totalLp
         summary.addView(total)
         val monthly = SavingsMath.formatMonthlyYen(
@@ -1867,8 +1871,8 @@ class MainActivity : AppCompatActivity() {
             summary.addView(label(monthly, taBodyLarge, literalColor = colorOnSurface, center = false))
         }
         summary.addView(label(
-            "電気の量は約${SavingsMath.formatWh(savings.totalWh)}（推定）。" +
-                "計算は、電気1kWhあたり${SavingsMath.YEN_PER_KWH}円の目安です",
+            "推定節電量 約${SavingsMath.formatWh(savings.totalWh)}　" +
+                "1kWhあたり${SavingsMath.YEN_PER_KWH}円で計算",
             taBodySmall, literalColor = colorOnSurfaceVariant, center = false,
         ))
         val levelLabel = label(
@@ -2616,7 +2620,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pageInset, dp(16), pageInset, dp(16))
         }
-        col.addView(label("残量で自動で変わる", taTitleLarge, literalColor = colorOnSurface, center = false))
+        col.addView(sectionTitle("残量に応じた節電"))
         // The "~15 min" note is no longer a permanent line here (audit R-8):
         // it is told once when auto-saving is turned ON (see switchRow).
         // The three stages are ONE contained group (v0.3.21): a single
@@ -2630,7 +2634,7 @@ class MainActivity : AppCompatActivity() {
         // onSurfaceVariant. See docs/M3_REVIEW_v0.3.20.md F-6.
         val stages = listOf(
             StageUi("通常 31%〜", "自動節電で変えた画面設定を元に戻す", colorPrimary),
-            StageUi("節電 30%以下", "許可があれば明るさ約30%・消灯15秒を上限にします", colorWarning),
+            StageUi("節電 30%以下", "許可時は明るさ約30%・消灯15秒が上限", colorWarning),
             StageUi("緊急 15%以下", "ホームに省電力設定を開くボタンを表示", colorError),
         )
         val stagesCard = card()
@@ -2742,9 +2746,15 @@ class MainActivity : AppCompatActivity() {
      * ACTION_GAP of air above it, so the switch column reads as
      * named groups instead of one undifferentiated list.
      */
+    private fun sectionTitle(text: String): TextView =
+        label(text, taTitleLarge, literalColor = colorOnSurface, center = false).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+
     private fun groupHeading(text: String): View {
         val tv = label(text, taTitleMedium, literalColor = colorOnSurface, center = false).apply {
             setTypeface(typeface, Typeface.BOLD)
+            ViewCompat.setAccessibilityHeading(this, true)
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.section_stud, 0, 0, 0)
             compoundDrawablePadding = dp(8)
         }
@@ -2985,16 +2995,14 @@ class MainActivity : AppCompatActivity() {
      * the strength the platform documentation supports. Anything
      * model-dependent (wireless reverse charging above all) says
      * so in its own text instead of promising it works everywhere.
-     * The v0.4.7 feed carries the v0.3.22 texts VERBATIM — titles,
-     * bodies and their order are unchanged; only the presentation
-     * (one card per tip, group as a tag, an icon per card) moved.
+     * Keep each tip understandable when scrolled into view on its own.
      */
     private fun buildTips(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pageInset, dp(16), pageInset, dp(16))
         }
-        col.addView(label("充電のコツ", taTitleLarge, literalColor = colorOnSurface, center = false))
+        col.addView(sectionTitle("充電のコツ"))
         // v0.3.24 (noise audit): no intro line — it only restated
         // the title and the group headings below it.
         val primaryPair =
@@ -3006,54 +3014,53 @@ class MainActivity : AppCompatActivity() {
         val coolPair = R.attr.colorMochiStateCool to R.attr.colorOnMochiStateCool
         val tips = listOf(
             TipUi(
-                "スマホ同士をケーブルでつなぐ",
-                "対応する2台をUSB-Cケーブルでつなぎます。給電側のUSB設定に「接続先のデバイスを充電」があればオンにします。" +
-                    "項目が表示されないときは機種の説明書を確認し、電池アイコンでどちらが充電されているか確認してください。",
-                "スマホから給電する", R.drawable.ic_tip_cable, primaryPair.first, primaryPair.second,
+                "スマホ同士をUSB-Cでつなぐ",
+                "対応機種では、給電側のUSB設定で「接続先のデバイスを充電」をオンにします。" +
+                    "項目がなければ説明書を確認し、電池アイコンで充電の向きを確かめてください。",
+                "コンセントがないとき", R.drawable.ic_tip_cable, primaryPair.first, primaryPair.second,
             ),
             TipUi(
-                "ワイヤレスで分け合う（逆充電）",
-                "対応機種では、背面に置くだけでイヤホンや他のスマホを充電できます。" +
-                    "Pixel では「バッテリーシェア」という名前で、設定のバッテリーからONにします。" +
-                    "対応していない機種では使えません。充電はゆっくりで、位置がずれると止まります。",
-                "スマホから給電する", R.drawable.ic_tip_wireless, primaryPair.first, primaryPair.second,
+                "背面に置いてワイヤレス給電",
+                "対応機種ではイヤホンや他のスマホに給電できます。" +
+                    "Pixelでは設定の「バッテリー」で「バッテリーシェア」をオンにします。" +
+                    "充電はゆっくりで、位置がずれると止まります。",
+                "コンセントがないとき", R.drawable.ic_tip_wireless, primaryPair.first, primaryPair.second,
             ),
             TipUi(
-                "車・パソコン・タブレットからも",
-                "車の USB ポートやノートパソコン、タブレットの USB-C からも給電できます。" +
-                    "コンセントの充電器よりゆっくりですが、充電器がない時の助けになります。",
-                "スマホから給電する", R.drawable.ic_tip_car, primaryPair.first, primaryPair.second,
+                "車やパソコンのUSBを使う",
+                "車のUSB端子や、ノートパソコン・タブレットのUSB-Cからも充電できます。" +
+                    "コンセントより時間がかかることがあります。",
+                "コンセントがないとき", R.drawable.ic_tip_car, primaryPair.first, primaryPair.second,
             ),
             TipUi(
-                "機内モード・電源OFFが速い",
-                "通信を止めると充電中の消費が減るぶん、実質的に速くたまります。" +
-                    "急ぐ時は機内モード、使わない時は電源を切って充電すると効果的です。",
+                "通信を止めて消費を減らす",
+                "連絡を受ける必要がないときは機内モードに。" +
+                    "スマホを使わないなら、電源を切って充電する方法もあります。",
                 "速く充電する", R.drawable.ic_tip_flight, tertiaryPair.first, tertiaryPair.second,
             ),
             TipUi(
-                "充電器とケーブルで速さが変わる",
-                "急速充電は、対応した充電器とケーブルの組み合わせで初めて効きます。" +
-                    "規格の合わない安価なケーブルでは遅くなることがあり、安全のためにも規格品を選んでください。",
+                "急速充電に対応した組み合わせを選ぶ",
+                "充電器とケーブルの両方が対応しているか確認します。" +
+                    "安全のため、規格に合う製品を使ってください。",
                 "速く充電する", R.drawable.ic_tip_bolt, tertiaryPair.first, tertiaryPair.second,
             ),
             TipUi(
-                "20〜80%の範囲がやさしい",
+                "普段は20〜80%を目安に",
                 "満充電や空に近い状態が長く続くと、電池は劣化しやすくなります。" +
-                    "日常的には残量20〜80%の範囲で使うのが目安です。" +
                     "機種によっては充電の上限を80%に止める設定もあります。",
                 "電池を長持ちさせる", R.drawable.ic_tip_battery, coolPair.first, coolPair.second,
             ),
             TipUi(
-                "熱がいちばんの大敵",
+                "熱くなったらひと休み",
                 "充電しながらのゲームや動画など重い操作は、発熱と劣化のもとです。" +
                     "急速充電やワイヤレス充電も熱を持ちやすいので、急がない時は通常のケーブル充電が穏やかです。" +
                     "熱いと感じたら、ケースを外して休ませてください。",
                 "電池を長持ちさせる", R.drawable.ic_tip_thermo, coolPair.first, coolPair.second,
             ),
             TipUi(
-                "100%のままつなぎっぱなしにしない",
+                "夜間は最適化充電を使う",
                 "満充電のまま長時間つないでおくのも電池には負担です。" +
-                    "夜間の充電では、アラームに合わせて満充電のタイミングを調整する「最適化充電」（Pixel のアダプティブ充電など）を使うと安心です。",
+                    "対応機種ではアラームに合わせて満充電の時刻を調整できます。Pixelでは「アダプティブ充電」を確認してください。",
                 "電池を長持ちさせる", R.drawable.ic_tip_moon, coolPair.first, coolPair.second,
             ),
         )
@@ -3104,7 +3111,8 @@ class MainActivity : AppCompatActivity() {
         tag.setPadding(0, 0, 0, 0)
         texts.addView(tag)
         val title = label(tip.title, taTitleMedium, literalColor = colorOnSurface, center = false)
-        title.setPadding(0, dp(2), 0, 0)
+        title.setPadding(0, dp(4), 0, 0)
+        ViewCompat.setAccessibilityHeading(title, true)
         texts.addView(title)
         head.addView(
             texts,
