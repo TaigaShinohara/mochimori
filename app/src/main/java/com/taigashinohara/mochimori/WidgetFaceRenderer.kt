@@ -2,7 +2,6 @@ package com.taigashinohara.mochimori
 
 import android.content.Context
 import android.content.res.Configuration
-import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -27,50 +26,11 @@ import kotlin.math.sin
  * State comes from [BatteryJudge] via the caller — this renderer never
  * judges anything itself.
  *
- * v0.3.21: the still followed the live face's M3 flattening.
- * v0.3.23: the still followed the simple-face redesign.
- * v0.3.27: the still followed the burning → cooling expression —
- * the liquid coloured by the checklist heat (HeatScene.liquidColor),
- * flames at the scene's flame level, the earned cooling objects,
- * and the mouth following the heat. The scene is decided by the
- * caller (WidgetUpdater) from the same checklist reads as the home
- * screen, via the shared ChecklistReader — the widget never judges
- * differently.
- * v0.3.28: the cooling objects became the same generated image
- * assets as the live face's.
- *
- * v0.4.0: the still follows the live face's diorama composition —
- * the same generated parts ([DioramaArt]), the same order
- * (backdrop board → ground → liquid → body photograph → lightning
- * while charging → face images → flames / cooling objects →
- * sweat / steam → the heat-0 decorations), and the same pure
- * state mapping ([DioramaScene]) fed by the same [HeatScene]
- * verdict, so the two faces never disagree about the state —
- * only about the motion: this frame is frozen at a representative
- * phase (the liquid's surface is a gentle still wave, the eyes
- * are open, the flames stand upright, no particles fly). The
- * liquid keeps this renderer's own still recipe — the live
- * face's gradient stops, a per-state wave amplitude, fixed-seed
- * bubbles and the bright meniscus line — now inside the body
- * photograph's real window instead of the drawn cavity.
- *
- * v0.4.1: the still follows the live face's minimal scene —
- * while [MINIMAL_SCENE] is on it paints ONLY the liquid and
- * the (regenerated, chroma-keyed) body photograph, over the
- * widget panel's own background. The full composition below
- * stays in place so the cast can return in stages; this
- * switch and BatteryFaceView.MINIMAL_SCENE must agree.
+ * Uses the same day/night miniature, window and face as BatteryFaceView.
  */
 object WidgetFaceRenderer {
 
     private enum class Kind { SAVING, HOT, CHARGING, UNKNOWN }
-
-    /** Integrated battery + pedestal base with liquid, face, and charging bolt.
-     *  Must stay aligned with BatteryFaceView.INTEGRATED_STAGE. */
-    private const val INTEGRATED_STAGE = true
-
-    /** Legacy v0.4.1 minimal scene (used only when INTEGRATED_STAGE is false). */
-    private const val MINIMAL_SCENE = false
 
     // Virtual canvas the face is composed in; the bitmap is this space
     // scaled up. Square 160x160 matches widget_mochi.xml's 76dp x 76dp slot.
@@ -138,161 +98,32 @@ object WidgetFaceRenderer {
             unknown = kind == Kind.UNKNOWN,
         )
 
-        if (INTEGRATED_STAGE) {
-            val spec = DioramaArt.miniature(darkTheme)
-            val margin = 4f
-            val bounds = DioramaArt.computeStageBounds(
-                availLeft = margin,
-                availTop = margin,
-                availRight = VW - margin,
-                availBottom = VH - margin,
-                spec = spec,
-                includePropHeadroom = DioramaArt.STAGE_PROPS_READY,
-            )
-            val stage = RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
-            val win = RectF()
-            DioramaArt.computeWindowRect(stage, spec, win)
-            val bodyW = stage.width() * spec.bodyWidthFrac
-            val k = (bodyW / 156f).coerceAtLeast(0.32f)
-            val u: (Float) -> Float = { v -> v * k }
-            DioramaArt.drawStagePedestalShadow(canvas, stage, spec, darkTheme)
-            drawLiquid(canvas, kind, level, accent, win, spec.winRadiusRatio, u)
-            DioramaArt.drawInto(canvas, res, spec.bodyPart, stage)
-            if (kind == Kind.CHARGING) {
-                val h = win.height() * 0.58f
-                DioramaArt.drawCentered(
-                    canvas, res, DioramaArt.Part.LIGHTNING,
-                    win.centerX(), win.centerY(), h, h,
-                )
-            }
-            DioramaArt.drawStageFace(canvas, res, stage, spec, DioramaArt.Part.EYES_OPEN, dio.mouth)
-            return
-        }
-
-        // ---- Geometry (legacy separate body) ----
-        val topZone = 34f
-        val bottomZone = 12f
-        val availH = VH - topZone - bottomZone
-        var bodyH = min(availH, 150f)
-        var bodyW = bodyH / 1.55f
-        val maxBodyW = VW * 0.60f
-        if (bodyW > maxBodyW) {
-            bodyW = maxBodyW
-            bodyH = bodyW * 1.55f
-        }
-        val k = bodyW / 156f // scale vs the live face's dp numbers
+        val spec = DioramaArt.miniature(darkTheme)
+        val margin = 4f
+        val bounds = DioramaArt.computeStageBounds(
+            availLeft = margin,
+            availTop = margin,
+            availRight = VW - margin,
+            availBottom = VH - margin,
+            spec = spec,
+        )
+        val stage = RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        val win = RectF()
+        DioramaArt.computeWindowRect(stage, spec, win)
+        val bodyW = stage.width() * spec.bodyWidthFrac
+        val k = (bodyW / 156f).coerceAtLeast(0.32f)
         val u: (Float) -> Float = { v -> v * k }
-        val body = RectF(
-            (VW - bodyW) / 2f, topZone + (availH - bodyH) * 0.35f,
-            (VW + bodyW) / 2f, topZone + (availH - bodyH) * 0.35f + bodyH,
-        )
-        // The window: the body photograph's real hole (the live
-        // face's fractions), expanded a touch so the liquid tucks
-        // under the resin frame.
-        val pad = bodyW * 0.018f
-        val win = RectF(
-            body.left + bodyW * DioramaArt.WIN_L - pad,
-            body.top + bodyH * DioramaArt.WIN_T - pad,
-            body.left + bodyW * DioramaArt.WIN_R + pad,
-            body.top + bodyH * DioramaArt.WIN_B + pad,
-        )
-
-        if (MINIMAL_SCENE) {
-            drawLiquid(canvas, kind, level, accent, win, 0.291f, u)
-            DioramaArt.drawInto(canvas, res, DioramaArt.Part.BODY, body)
-            return
-        }
-
-        // ---- The diorama composition, back to front ----
-        DioramaArt.drawCover(canvas, res, DioramaArt.backdropPart(dio.backdrop), RectF(0f, 0f, VW, VH))
-        run {
-            val gw = VW * 1.15f
-            val gh = VW * 0.30f
-            val gcy = body.bottom + VH * 0.015f
-            DioramaArt.drawInto(
-                canvas, res, DioramaArt.groundPart(dio.ground),
-                RectF(VW / 2f - gw / 2f, gcy - gh / 2f, VW / 2f + gw / 2f, gcy + gh / 2f),
-            )
-        }
-        drawLiquid(canvas, kind, level, accent, win, 0.291f, u)
-        DioramaArt.drawInto(canvas, res, DioramaArt.Part.BODY, body)
-
-        // Charging: the lightning part over the window.
+        DioramaArt.drawStagePedestalShadow(canvas, stage, spec, darkTheme)
+        drawLiquid(canvas, kind, level, accent, win, spec.winRadiusRatio, u)
+        DioramaArt.drawInto(canvas, res, spec.bodyPart, stage)
         if (kind == Kind.CHARGING) {
-            val h = bodyH * 0.34f
+            val h = win.height() * 0.58f
             DioramaArt.drawCentered(
                 canvas, res, DioramaArt.Part.LIGHTNING,
                 win.centerX(), win.centerY(), h, h,
             )
         }
-
-        // The face: eyes open (a still never blinks), the mouth
-        // DioramaScene chose — the live face's seats and sizes.
-        val eyeW = bodyW * 0.50f
-        DioramaArt.drawCentered(
-            canvas, res, DioramaArt.Part.EYES_OPEN,
-            body.centerX(), body.top + bodyH * 0.25f, eyeW, eyeW * (320f / 880f),
-        )
-        val mouthW = when (dio.mouth) {
-            DioramaScene.Mouth.SMILE -> bodyW * 0.22f
-            DioramaScene.Mouth.FLAT -> bodyW * 0.20f
-            DioramaScene.Mouth.OPEN -> bodyW * 0.14f
-            DioramaScene.Mouth.ZIGZAG -> bodyW * 0.25f
-        }
-        DioramaArt.drawCentered(
-            canvas, res, DioramaArt.mouthPart(dio.mouth),
-            body.centerX(), body.top + bodyH * 0.345f, mouthW, mouthW,
-        )
-
-        // The state's cast, frozen at the live face's seats.
-        if (scene != null && kind != Kind.UNKNOWN) {
-            DioramaArt.flamePart(dio.flame)?.let { part ->
-                drawFlames(canvas, res, part, dio.flame, body)
-            }
-            for (obj in COOL_OBJECTS) {
-                if (obj !in scene.objects) continue
-                val a = objectAnchor(obj)
-                val s = bodyW * 0.26f
-                DioramaArt.drawCentered(
-                    canvas, res, DioramaArt.coolObjectPart(obj),
-                    body.left + bodyW * a[0], body.top + bodyH * a[1], s, s,
-                )
-            }
-        }
-        if (dio.sweat) {
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.SWEAT_BIG,
-                body.left - bodyW * 0.015f, body.top + bodyH * 0.42f, bodyH * 0.30f, bodyH * 0.30f,
-            )
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.SWEAT_SMALL,
-                body.right + bodyW * 0.01f, body.top + bodyH * 0.16f, bodyH * 0.15f, bodyH * 0.15f,
-            )
-        }
-        if (dio.steam) {
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.STEAM,
-                body.centerX(), body.top - bodyH * 0.09f, bodyH * 0.30f, bodyH * 0.30f, alpha = 220,
-            )
-        }
-        if (dio.decorations) {
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.PENGUIN,
-                body.centerX() - bodyW * 0.50f, body.bottom - bodyH * 0.09f, bodyH * 0.20f, bodyH * 0.20f,
-            )
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.WATERMELON,
-                body.centerX() + bodyW * 0.53f, body.bottom - bodyH * 0.055f, bodyW * 0.20f, bodyW * 0.20f,
-            )
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.SPARKLE,
-                VW * 0.15f, VH * 0.10f, bodyW * 0.12f, bodyW * 0.12f,
-            )
-            DioramaArt.drawCentered(
-                canvas, res, DioramaArt.Part.SNOWFLAKE,
-                VW * 0.86f, VH * 0.09f, bodyW * 0.13f, bodyW * 0.13f,
-            )
-        }
+        DioramaArt.drawStageFace(canvas, res, stage, spec, DioramaArt.Part.EYES_OPEN, dio.mouth)
     }
 
     /**
@@ -508,59 +339,8 @@ object WidgetFaceRenderer {
         canvas.restore()
     }
 
-    /** The still's flames: the stage's image at the live face's
-     *  anchors, counts and sizes, frozen upright (no breathing). */
-    private fun drawFlames(
-        canvas: Canvas, res: Resources,
-        part: DioramaArt.Part, flame: DioramaScene.Flame, body: RectF,
-    ) {
-        val level = when (flame) {
-            DioramaScene.Flame.SMALL -> 1
-            DioramaScene.Flame.MEDIUM -> 2
-            DioramaScene.Flame.LARGE -> 3
-            DioramaScene.Flame.NONE -> 0
-        }
-        val unit = body.width() * 0.26f
-        for (i in 0 until FLAME_COUNTS[level]) {
-            val a = FLAME_ANCHORS[i]
-            val h = unit * a[2] * FLAME_SCALES[level]
-            DioramaArt.drawCentered(
-                canvas, res, part,
-                body.left + body.width() * a[0],
-                body.top + body.height() * a[1] - h / 2f,
-                h * 0.62f, h,
-            )
-        }
-    }
-
-    /** The cooling objects' seats — the live face's anchors
-     *  (BatteryFaceView.objectAnchor), including the v0.4.0
-     *  air-conditioner / parasol swap. */
-    private fun objectAnchor(obj: HeatScene.CoolObject): FloatArray = when (obj) {
-        HeatScene.CoolObject.PARASOL -> floatArrayOf(1.19f, 0.06f)
-        HeatScene.CoolObject.AIRCON -> floatArrayOf(-0.19f, 0.04f)
-        HeatScene.CoolObject.WINDBELL -> floatArrayOf(-0.19f, 0.34f)
-        HeatScene.CoolObject.FAN -> floatArrayOf(1.19f, 0.40f)
-        HeatScene.CoolObject.ICE -> floatArrayOf(-0.19f, 0.68f)
-        HeatScene.CoolObject.SHAVED_ICE -> floatArrayOf(1.19f, 0.72f)
-        HeatScene.CoolObject.SNOWMAN -> floatArrayOf(-0.18f, 0.94f)
-    }
-
     private fun frac(v: Float): Float = v - kotlin.math.floor(v)
 
-    // The flame seats — the live face's (BatteryFaceView's
-    // companion), duplicated for the still as before.
-    private val FLAME_ANCHORS = arrayOf(
-        floatArrayOf(0.16f, 0.0f, 1.0f),
-        floatArrayOf(0.84f, 0.0f, 1.0f),
-        floatArrayOf(-0.04f, 0.32f, 0.85f),
-        floatArrayOf(1.04f, 0.32f, 0.85f),
-        floatArrayOf(0.50f, -0.03f, 1.15f),
-        floatArrayOf(-0.05f, 0.66f, 0.75f),
-        floatArrayOf(1.05f, 0.66f, 0.75f),
-    )
-    private val FLAME_COUNTS = intArrayOf(0, 3, 5, 7)
-    private val FLAME_SCALES = floatArrayOf(0f, 0.55f, 0.8f, 1.05f)
     private const val LIQUID_STEPS = 28
     private val LIQUID_CLIMB_EXP = FloatArray(LIQUID_STEPS + 1) { i ->
         val t = i / LIQUID_STEPS.toFloat()

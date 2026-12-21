@@ -24,13 +24,11 @@ object Notifier {
     private const val ID_LEVEL_BASE = 1100
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "電池の気づき", NotificationManager.IMPORTANCE_DEFAULT),
-                )
-            }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "電池の気づき", NotificationManager.IMPORTANCE_DEFAULT),
+            )
         }
     }
 

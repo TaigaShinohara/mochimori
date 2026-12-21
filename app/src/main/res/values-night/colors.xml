@@ -43,7 +43,6 @@
     <color name="m3_inverseSurface">#DDEAF2</color>
     <color name="m3_inverseOnSurface">#21313B</color>
     <color name="m3_inversePrimary">#0277BD</color>
-    <color name="m3_scrim">#000000</color>
 
     <!-- Custom warning role -->
     <color name="mochi_warning">#FFAB7A</color>

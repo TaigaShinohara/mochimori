@@ -209,22 +209,20 @@ class DioramaSceneTest {
         assertEquals(DioramaScene.Flame.NONE, d.flame)
     }
 
-    // ---- Integrated stage layout contracts (1A / 2A / 3A) ----
-
     @Test
-    fun stageLayoutCoversAllCoolObjectsAndGroundedRewardsOnly() {
-        // 2A: all 7 CoolObjects (including AIRCON) have fixed integrated-stage seats.
-        assertEquals(HeatScene.CoolObject.values().toSet(), DioramaArt.COOL_PROP_SEATS.keys)
-        // 3A: only grounded penguin & watermelon (no floating sparkle/snowflake).
-        assertEquals(
-            listOf(DioramaArt.Part.PENGUIN, DioramaArt.Part.WATERMELON),
-            DioramaArt.DECOR_SEATS.map { it.first },
-        )
-        assertTrue(DioramaArt.DECOR_SEATS.all { it.second.layer == DioramaArt.StageLayer.FRONT })
-        // Flames: back flames start at level 1, front foot flames appear only at level 3.
-        assertTrue(DioramaArt.STAGE_FLAME_SEATS.any { it.seat.layer == DioramaArt.StageLayer.BACK && it.minLevel == 1 })
-        assertTrue(DioramaArt.STAGE_FLAME_SEATS.any { it.seat.layer == DioramaArt.StageLayer.FRONT && it.minLevel == 3 })
-        assertTrue(DioramaArt.STAGE_FLAME_SEATS.filter { it.seat.layer == DioramaArt.StageLayer.FRONT }.all { it.minLevel == 3 })
+    fun dayAndNightUseTheirOwnWindowAndFaceAlignment() {
+        val day = DioramaArt.miniature(dark = false)
+        val night = DioramaArt.miniature(dark = true)
+        assertEquals(DioramaArt.Part.MILL, day.bodyPart)
+        assertEquals(DioramaArt.Part.STARS, night.bodyPart)
+        assertTrue(night.winL < day.winL)
+        for (spec in listOf(day, night)) {
+            assertTrue(spec.winL > 0f && spec.winL < spec.winR && spec.winR < 1f)
+            assertTrue(spec.winT > 0f && spec.winT < spec.winB && spec.winB < 1f)
+            assertEquals((spec.winL + spec.winR) / 2f, spec.bodyCenterX, 0.005f)
+            val mouthY = spec.eyesCenterY + spec.mouthOffsetYOfBodyW * spec.bodyWidthFrac * spec.aspectRatio
+            assertTrue(spec.eyesCenterY > 0f && mouthY < spec.winT)
+        }
     }
 
     @Test
