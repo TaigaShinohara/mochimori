@@ -1,18 +1,31 @@
 import java.util.Properties
+import java.security.KeyStore
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-// Persistent signing key in the project's .local/ (never the default debug
-// keystore, which is regenerated when the build machine is replaced).
+// Restore the dedicated key from 1Password before building.
+val signingKeyFile = rootProject.file(".local/mochimori.keystore")
 val signingPropsFile = rootProject.file(".local/signing.properties")
-val signingProps = Properties().apply {
-    if (signingPropsFile.exists()) signingPropsFile.inputStream().use { load(it) }
+if (!signingKeyFile.isFile || !signingPropsFile.isFile) {
+    throw GradleException("Restore the MochiMori signing key from 1Password before building.")
 }
-val hasPersistentSigning = signingPropsFile.exists() &&
-    rootProject.file(".local/mochimori.keystore").exists()
+val signingProps = Properties().apply {
+    signingPropsFile.inputStream().use { load(it) }
+}
+val expectedCertSha256 = "4704296c16d11c68ada58f78c22b37300caec6c4f343c94803c906e2bceb6e0a"
+val actualCertSha256 = KeyStore.getInstance("PKCS12").run {
+    signingKeyFile.inputStream().use { load(it, signingProps.getProperty("storePassword").toCharArray()) }
+    val cert = getCertificate(signingProps.getProperty("keyAlias"))
+        ?: throw GradleException("MochiMori signing key alias not found.")
+    MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+}
+if (actualCertSha256 != expectedCertSha256) {
+    throw GradleException("MochiMori signing certificate does not match the expected fingerprint.")
+}
 
 android {
     namespace = "com.taigashinohara.mochimori"
@@ -32,19 +45,17 @@ android {
     }
 
     signingConfigs {
-        if (hasPersistentSigning) {
-            create("persistent") {
-                storeFile = rootProject.file(".local/mochimori.keystore")
-                storePassword = signingProps.getProperty("storePassword")
-                keyAlias = signingProps.getProperty("keyAlias")
-                keyPassword = signingProps.getProperty("keyPassword")
-            }
+        create("persistent") {
+            storeFile = signingKeyFile
+            storePassword = signingProps.getProperty("storePassword")
+            keyAlias = signingProps.getProperty("keyAlias")
+            keyPassword = signingProps.getProperty("keyPassword")
         }
     }
 
     buildTypes {
         debug {
-            if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
+            signingConfig = signingConfigs.getByName("persistent")
         }
         release {
             isMinifyEnabled = true
@@ -53,7 +64,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (hasPersistentSigning) signingConfig = signingConfigs.getByName("persistent")
+            signingConfig = signingConfigs.getByName("persistent")
         }
     }
     compileOptions {
