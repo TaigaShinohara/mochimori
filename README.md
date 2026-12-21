@@ -34,7 +34,15 @@ gradle :app:assembleRelease
 
 リリース版はR8でコードとリソースを縮小します。Kotlin 2.4のメタデータに対応するため、ルートの `build.gradle.kts` でR8のバージョンを指定しています。
 
-署名鍵はリポジトリに含まれていません。`.local/mochimori.keystore` と `.local/signing.properties` が両方そろうと、アプリのビルド設定で署名します。未設定時のリリースAPKは未署名です。検証用の鍵で署名したAPKは配布に使用しません。
+## Android署名
+
+debug と release はもち守り専用の鍵で署名します。ビルド時に証明書の SHA-256 を照合し、鍵がない場合や一致しない場合は停止します。
+
+- 1Password: `AI - Mochimori - Android署名` 保管庫の `mochimori / Android署名 / 現役`（項目 ID: `3n7qxjcnxvvjp6onraajplzgce`）
+- 証明書 SHA-256: `4704296c16d11c68ada58f78c22b37300caec6c4f343c94803c906e2bceb6e0a`
+- ローカル配置: `.local/mochimori.keystore` と `.local/signing.properties`
+
+別の環境では 1Password の同じ項目から `keystore` を復元し、`credential` を `storePassword` と `keyPassword`、`keyAlias` を `keyAlias` として権限を限定した properties ファイルに設定します。秘密値をログや Git に出さないでください。以前の共通デバッグ鍵で入れたアプリには上書きできません。
 
 ## ライセンス
 
